@@ -70,6 +70,7 @@ static int can_pause_session(){return !vb_netplay_enabled() && vb_game_host_can_
 #include "vip_gpu_raster.h"
 #include "vsu.h"
 #include "watchdog.h"
+#include "wram_hash.h"
 #include "wtrace.h"
 #include "fntrace.h"
 
@@ -1504,7 +1505,7 @@ int main(int argc, char** argv) {
             "\"legacy_gpu_timer_available\":%u,\"legacy_gpu_source_upload_nanoseconds\":%llu,"
             "\"legacy_gpu_raster_compose_nanoseconds\":%llu,\"legacy_gpu_nanoseconds\":%llu,"
             "\"legacy_gpu_timed_frames\":%llu,\"legacy_gpu_timer_pending\":%llu,\"legacy_gpu_timer_skipped\":%llu,"
-            "\"legacy_gpu_upload_bytes\":%llu,"
+            "\"legacy_gpu_upload_bytes\":%llu,\"wram_fingerprints\":%llu,"
             "\"workload_scope\":\"%s\"}\n",
             cpu.frame,benchmark_seconds,cpu.frame/benchmark_seconds,benchmark_cpu_seconds,
             (unsigned long long)cpu.cycles,cpu.pc,hash,(unsigned long long)vb_execution.native_instructions,
@@ -1535,7 +1536,7 @@ int main(int argc, char** argv) {
             (unsigned)legacy_costs.timer_available,(unsigned long long)legacy_costs.gpu_source_upload_nanoseconds,
             (unsigned long long)legacy_costs.gpu_raster_compose_nanoseconds,(unsigned long long)legacy_costs.gpu_nanoseconds,
             (unsigned long long)legacy_costs.timed_frames,(unsigned long long)legacy_costs.timer_pending,(unsigned long long)legacy_costs.timer_skipped,
-            (unsigned long long)legacy_costs.upload_bytes,
+            (unsigned long long)legacy_costs.upload_bytes,(unsigned long long)vb_wram_hash_computed(),
             measure_runtime?"uncapped-full-runtime":"headless-core");
         // The finite-run contract requires a durable result before frontend,
         // audio and allocator teardown. Treat an output error as a failed run.

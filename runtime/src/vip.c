@@ -602,7 +602,8 @@ static void vip_advance_column(void) {
                                     vb_vip_dpstts(), vb_vip_xpstts());
                 /* Axis-6 whole-session fidelity: fingerprint WRAM at the
                  * game-frame boundary (1:1-aligned with the oracle via the
-                 * proven GAME_START sequence). */
+                 * proven GAME_START sequence). Only while the ring has a
+                 * reader (the debug server); production builds skip it. */
                 if (vb_wram_hash_recording()) {
                     uint32_t wr_fnv[VB_WRAM_FNV_REGIONS];
                     vb_wram_region_fnv(wr_fnv);
