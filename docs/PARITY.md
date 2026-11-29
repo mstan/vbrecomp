@@ -117,8 +117,9 @@ reconnection, clean quit, and save round-trips/rejection.
 The method follows the independent-state, first-divergence and injected-fault
 requirements in the sibling PSX `docs/internal/COSIM_ORACLE.md` and SNES
 `SNES_COSIM.md`. Execution is native-only (see Execution above).
-`VBRECOMP_DEBUG_TOOLS=OFF` (the default) removes the TCP/diagnostic frontend;
-`VBRECOMP_CPUHOOK=OFF` (the default) removes CPU trace recording.
+`VBRECOMP_DEBUG_TOOLS` defaults to ON; the production build sets it OFF, which
+removes the TCP/diagnostic frontend and its rings. `VBRECOMP_CPUHOOK=OFF` (the
+default) removes CPU trace recording.
 
 ## Integration evidence
 

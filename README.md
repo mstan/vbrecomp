@@ -73,19 +73,21 @@ dev pack on Windows). Fullscreen toggles with F11 / Alt+Enter / Cmd+F.
 ```bash
 python -m unittest discover recompiler/tests
 # macOS/Linux: -G Ninja; Windows/MSYS2 as documented in the per-game README
-cmake -S . -B build -DVBRECOMP_DEBUG_TOOLS=ON   # TCP server + rings (development)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target vb-runtime
 ./build/runtime/vb-runtime --port 4390      # vb-runtime.exe on Windows
 python tools/_ping.py --port 4390
 ```
 
-A bare `cmake -S . -B build` gives the production configuration: Release,
-`VBRECOMP_DEBUG_TOOLS=OFF` (no TCP server, no wtrace/fntrace rings) and
-`VBRECOMP_CPUHOOK=OFF`. Development builds opt in to the debug tools, as above;
-the per-game `tools/build_game.ps1` passes `ON` unless `-Production`.
+A bare `cmake -S . -B build` is a development configuration: `VBRECOMP_DEBUG_TOOLS=ON`
+(TCP debug server plus the always-on wtrace/fntrace rings), `VBRECOMP_CPUHOOK=OFF`,
+and build type Debug on single-config generators. The production build passes
+`-DCMAKE_BUILD_TYPE=Release -DVBRECOMP_DEBUG_TOOLS=OFF -DVBRECOMP_CPUHOOK=OFF`
+(no TCP server, no rings); the per-game `tools/build_game.ps1` does this with
+`-Production` and otherwise passes `ON` for both.
 
-This produces a generic `vb-runtime` linked against `no_game_linked.c`. It
-serves the TCP server for runtime development but cannot execute a cartridge:
+The commands above produce a generic `vb-runtime` linked against `no_game_linked.c`.
+It serves the TCP server for runtime development but cannot execute a cartridge:
 with no generated code linked, the first dispatch is a native-only miss. Game
 hosts link generated dispatch and execute natively.
 The generic host requires an explicit, unique `--save PATH` for each cartridge

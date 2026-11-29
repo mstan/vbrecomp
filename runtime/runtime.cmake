@@ -92,11 +92,11 @@ function(vb_add_runtime_target TARGET)
     )
 
     # Prod-vs-debug TCP strip. VBRECOMP_DEBUG_TOOLS (option in vbrecomp/CMakeLists.txt,
-    # default OFF; development builds pass ON) keeps the always-on dev tooling: the TCP
-    # debug server, the 1M-entry write-trace ring (wtrace), and the 256K function-entry
-    # ring (fntrace). OFF (the default and every release) compiles vb_trace_stub.c
-    # instead — no-op definitions of the same symbols — so the runtime links but opens
-    # no port and carries no rings.
+    # default ON) keeps the always-on dev tooling: the TCP debug server, the 1M-entry
+    # write-trace ring (wtrace), and the 256K function-entry ring (fntrace). OFF
+    # (release: tools/build-linux.sh --config prod) compiles vb_trace_stub.c instead —
+    # no-op definitions of the same symbols — so the runtime links but opens no port
+    # and carries no rings.
     if(VBRECOMP_DEBUG_TOOLS)
         list(APPEND _runtime_sources
             ${VB_RUNTIME_DIR}/src/debug_server.c

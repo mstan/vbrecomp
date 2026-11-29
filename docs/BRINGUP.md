@@ -27,8 +27,8 @@ python -m unittest discover recompiler/tests
 # Decoder coverage report (when a ROM is available)
 python -m recompiler.cli.vbrecomp_coverage --rom roms/homebrew_test.vb
 
-# Runtime (the TCP server is a development option; a bare configure is production)
-cmake -S . -B build -G "MinGW Makefiles" -DVBRECOMP_DEBUG_TOOLS=ON   # or "Visual Studio 17 2022"
+# Runtime (a bare configure keeps VBRECOMP_DEBUG_TOOLS=ON: TCP server + rings)
+cmake -S . -B build -G "MinGW Makefiles"   # or "Visual Studio 17 2022"
 cmake --build build --target vb-runtime
 
 # Smoke

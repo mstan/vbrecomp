@@ -2,8 +2,8 @@
  * vb_trace_stub.c — production no-op stand-in for the runtime's dev tooling
  * (debug_server.c + wtrace.c + fntrace.c).
  *
- * Compiled instead of those three when VBRECOMP_DEBUG_TOOLS is OFF (the default
- * and every release build). It satisfies every public symbol that
+ * Compiled instead of those three when VBRECOMP_DEBUG_TOOLS is OFF (release:
+ * tools/build-linux.sh --config prod). It satisfies every public symbol that
  * the always-compiled runtime (main.cpp, memory.c) references, so the runtime
  * links while carrying NO TCP debug server, NO 1M-entry write-trace ring, and
  * NO 256K function-entry ring. vb_debug_server_start() returning 0 without
