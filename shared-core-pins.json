@@ -6,17 +6,17 @@
   },
   "recomp-diagnostics-core": {
     "path": "external/shared-cores/recomp-diagnostics-core",
-    "url": "https://github.com/mstan/recomp-diagnostics-core-candidate-20261124.git",
+    "url": "https://github.com/mstan/recomp-diagnostics-core.git",
     "head": "7ffe0fb430004d3e25e84440cc2198543b3842cf"
   },
   "recomp-persistence-core": {
     "path": "external/shared-cores/recomp-persistence-core",
-    "url": "https://github.com/mstan/recomp-persistence-core-candidate-20261124.git",
+    "url": "https://github.com/mstan/recomp-persistence-core.git",
     "head": "6d5d4a17284a1871087d6c06575c505b8de29ba2"
   },
   "recomp-input-core": {
     "path": "external/shared-cores/recomp-input-core",
-    "url": "https://github.com/mstan/recomp-input-core-candidate-20261124.git",
+    "url": "https://github.com/mstan/recomp-input-core.git",
     "head": "9eb46f920365d14f544c28b653cfe07e21687670"
   }
 }
