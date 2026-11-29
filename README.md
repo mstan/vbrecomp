@@ -7,8 +7,10 @@ oracle harness.
 
 V810 cartridge ROM → C → native executable.
 
-Generated code is the default execution path. A V810 interpreter handles
-uncompiled ROM entry points and RAM code, then resumes native dispatch.
+Generated code is the only execution path: the runtime runs native-only
+(`--execution` accepts only `native`), and a guest PC with no generated code
+stops the run with `native-only dispatch miss`. The V810 interpreter source
+remains in the tree and its unit tests still run, but no runtime mode selects it.
 Independent cosimulation, deterministic TCP control, trace comparison and
 save persistence are described in [development parity](docs/PARITY.md).
 
@@ -71,16 +73,21 @@ dev pack on Windows). Fullscreen toggles with F11 / Alt+Enter / Cmd+F.
 ```bash
 python -m unittest discover recompiler/tests
 # macOS/Linux: -G Ninja; Windows/MSYS2 as documented in the per-game README
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DVBRECOMP_DEBUG_TOOLS=ON   # TCP server + rings (development)
 cmake --build build --target vb-runtime
 ./build/runtime/vb-runtime --port 4390      # vb-runtime.exe on Windows
 python tools/_ping.py --port 4390
 ```
 
-This produces a generic `vb-runtime` linked against `no_game_linked.c`.
-Pass `--rom <cartridge>` to execute entirely through the interpreter; the TCP
-server supports runtime development without generated game code. Game hosts
-link generated dispatch and use hybrid execution by default.
+A bare `cmake -S . -B build` gives the production configuration: Release,
+`VBRECOMP_DEBUG_TOOLS=OFF` (no TCP server, no wtrace/fntrace rings) and
+`VBRECOMP_CPUHOOK=OFF`. Development builds opt in to the debug tools, as above;
+the per-game `tools/build_game.ps1` passes `ON` unless `-Production`.
+
+This produces a generic `vb-runtime` linked against `no_game_linked.c`. It
+serves the TCP server for runtime development but cannot execute a cartridge:
+with no generated code linked, the first dispatch is a native-only miss. Game
+hosts link generated dispatch and execute natively.
 The generic host requires an explicit, unique `--save PATH` for each cartridge
 to load or persist native SRAM. It leaves existing default save files untouched.
 Named game hosts retain automatic per-game native saves.

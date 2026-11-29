@@ -6,15 +6,20 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# A bare configure builds the production (player) configuration: Release,
+# no TCP debug server, no wtrace/fntrace rings, no CPU hook. Development
+# builds opt in with -DVBRECOMP_DEBUG_TOOLS=ON (tools/build_game.ps1 does so
+# unless -Production), which compiles the TCP server and its always-on rings.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# Always-on ring buffer rule (per ~/.claude/CLAUDE.md) is a hard requirement;
-# the build never disables ring buffers in release. We expose a knob anyway
-# in case someone wants to drop the heartbeat thread on embedded targets.
-option(VBRECOMP_DEBUG_TOOLS "Build the runtime with the TCP debug server + rings" ON)
+option(VBRECOMP_DEBUG_TOOLS "Build the runtime with the TCP debug server + rings (development)" OFF)
 option(VBRECOMP_CPUHOOK "Record per-instruction CPU state for oracle comparisons" OFF)
+if(VBRECOMP_CPUHOOK AND NOT VBRECOMP_DEBUG_TOOLS)
+    # cpuhook.c is part of the debug tooling; never drop the hook silently.
+    message(FATAL_ERROR "VBRECOMP_CPUHOOK=ON requires VBRECOMP_DEBUG_TOOLS=ON")
+endif()
 option(VBRECOMP_NATIVE_READS "Use qualified direct ordinary-memory reads" ON)
 option(VBRECOMP_NATIVE_WRITES "Specialize ordinary stores while retaining all write observations" ON)
 option(VBRECOMP_NATIVE_REGIONS "Coalesce safe generated arithmetic regions" ON)

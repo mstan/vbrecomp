@@ -30,7 +30,7 @@ Usage (launch both, compare the first 2M instructions from boot):
     python tools/cpuhook_compare.py --rom roms/marios_tennis.vb --instructions 2000000
 
 The recomp must be built with the hook (default is a no-op):
-    cmake -S . -B build -DVBRECOMP_CPUHOOK=ON && cmake --build build --target vb-runtime
+    cmake -S . -B build -DVBRECOMP_DEBUG_TOOLS=ON -DVBRECOMP_CPUHOOK=ON && cmake --build build --target vb-runtime
 """
 from __future__ import annotations
 

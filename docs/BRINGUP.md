@@ -27,8 +27,8 @@ python -m unittest discover recompiler/tests
 # Decoder coverage report (when a ROM is available)
 python -m recompiler.cli.vbrecomp_coverage --rom roms/homebrew_test.vb
 
-# Runtime
-cmake -S . -B build -G "MinGW Makefiles"   # or "Visual Studio 17 2022"
+# Runtime (the TCP server is a development option; a bare configure is production)
+cmake -S . -B build -G "MinGW Makefiles" -DVBRECOMP_DEBUG_TOOLS=ON   # or "Visual Studio 17 2022"
 cmake --build build --target vb-runtime
 
 # Smoke
@@ -36,9 +36,11 @@ cmake --build build --target vb-runtime
 python tools/_ping.py --port 4390
 ```
 
-Without `-DVBRECOMP_GAME=<module>`, `vb-runtime` uses the generic interpreter
-host. Pass `--rom <cartridge>` to run it with TCP control. Pass `-DVBRECOMP_GAME=<module>` after generating
-`generated/<module>_full.c`, `_dispatch.c`, and `.h` to run recompiled code.
+Without `-DVBRECOMP_GAME=<module>`, `vb-runtime` is the generic host: it links
+no generated code, so it serves TCP but cannot run a cartridge (execution is
+native-only and the first dispatch stops with `native-only dispatch miss`).
+Pass `-DVBRECOMP_GAME=<module>` after generating `generated/<module>_full.c`,
+`_dispatch.c`, and `.h` to run recompiled code.
 
 ## Acquiring the Beetle VB oracle
 
