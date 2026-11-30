@@ -117,7 +117,8 @@ The method follows the independent-state, first-divergence and injected-fault
 requirements in the sibling PSX `docs/internal/COSIM_ORACLE.md` and SNES
 `SNES_COSIM.md`. Virtual Boy fallback remains available in production as
 explicitly requested for this project. `VBRECOMP_DEBUG_TOOLS=OFF` removes the
-TCP/diagnostic frontend; `VBRECOMP_CPUHOOK=OFF` removes CPU trace recording.
+TCP/diagnostic frontend; the always-on rings (wtrace, fntrace, frame ring)
+still record. `VBRECOMP_CPUHOOK=OFF` removes CPU trace recording.
 
 ## Integration evidence
 

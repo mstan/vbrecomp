@@ -5,6 +5,9 @@
 static int tracking=1;
 int vb_renderer_tracks_texels(void) {return tracking;}
 int vb_renderer_tracks_worlds(void) {return 1;}
+/* No custom renderer: an unoptimized build keeps vip.c's reference after the
+ * constant world-tracking operand, so define the real answer for this test. */
+int vb_renderer_active(void) {return 0;}
 uint32_t vb_capture_hash(const uint16_t ptr[8]) {
     const uint8_t* p=(const uint8_t*)ptr;uint32_t h=2166136261u;
     for(int i=0;i<16;++i)h=(h^p[i])*16777619u;
