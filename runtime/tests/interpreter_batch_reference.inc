@@ -218,8 +218,7 @@ finish:
     c->gpr[0]=0; c->pc=next;
 }
 void vb_interpreter_fallback(CPUState* c) {
-    if (vb_execution.mode==VB_EXEC_NATIVE)
-        vb_stub_abort("native-only dispatch miss",c->pc,c->pc);
+    /* The retired native-only stop is omitted: no execution mode selects it. */
     if (!c->step_budget || c->cycles>=c->cycle_deadline) { c->yielded=1; return; }
     uint32_t pc=c->pc;
     uint64_t before=vb_execution.interpreted;

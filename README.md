@@ -7,8 +7,10 @@ oracle harness.
 
 V810 cartridge ROM → C → native executable.
 
-Generated code is the default execution path. A V810 interpreter handles
-uncompiled ROM entry points and RAM code, then resumes native dispatch.
+Generated code is the default execution path. In every build, player builds
+included, a counted V810 interpreter fallback handles uncompiled ROM entry
+points, RAM code and mod-patched code, then resumes native dispatch; the exit
+report lists each miss entry as a coverage lead.
 Independent cosimulation, deterministic TCP control, trace comparison and
 save persistence are described in [development parity](docs/PARITY.md).
 
@@ -77,10 +79,18 @@ cmake --build build --target vb-runtime
 python tools/_ping.py --port 4390
 ```
 
-This produces a generic `vb-runtime` linked against `no_game_linked.c`.
-Pass `--rom <cartridge>` to execute entirely through the interpreter; the TCP
-server supports runtime development without generated game code. Game hosts
-link generated dispatch and use hybrid execution by default.
+A bare `cmake -S . -B build` is a development configuration: `VBRECOMP_DEBUG_TOOLS=ON`
+(TCP debug server plus the always-on wtrace/fntrace rings), `VBRECOMP_CPUHOOK=OFF`,
+and build type Debug on single-config generators. The production build passes
+`-DCMAKE_BUILD_TYPE=Release -DVBRECOMP_DEBUG_TOOLS=OFF -DVBRECOMP_CPUHOOK=OFF`
+(no TCP server; the always-on rings still record); the per-game `tools/build_game.ps1` does this with
+`-Production` and otherwise passes `ON` for both.
+
+The commands above produce a generic `vb-runtime` linked against `no_game_linked.c`.
+Pass `--rom <cartridge>` to execute entirely through the counted interpreter
+fallback (no generated code is linked); the TCP server supports runtime
+development without generated game code. Game hosts link generated dispatch and
+use the same fallback for any miss.
 The generic host requires an explicit, unique `--save PATH` for each cartridge
 to load or persist native SRAM. It leaves existing default save files untouched.
 Named game hosts retain automatic per-game native saves.

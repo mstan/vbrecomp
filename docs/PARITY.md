@@ -7,16 +7,24 @@ code, local saves, and capture artifacts stay outside version control.
 
 ## Execution
 
-`--execution hybrid` is the default. An exact guest-PC table selects generated
-code. A missing entry executes one V810 instruction through the live CPU and
-bus, then tries the native table again. This covers RAM code and static
-discovery gaps without inventing function boundaries or changing return
-registers. Every decoded native instruction is a legal resume/stop point.
+`--execution hybrid` is the default and the player contract; it cannot be
+turned off. An exact guest-PC table selects generated code. A missing entry
+executes one V810 instruction through the live CPU and bus with the native
+path's cycle, pipeline and budget accounting, then tries the native table
+again. This covers RAM code, static discovery gaps and mod-patched code
+(generated functions whose bytes an in-memory cartridge write touches are
+withdrawn) without inventing function boundaries or changing return registers.
+Every decoded native instruction is a legal resume/stop point. A miss the
+interpreter cannot fetch (the reserved 0x03 and cartridge-expansion 0x04
+regions) stops loudly in the bus with its address.
 
 `--execution interpreter` fetches every instruction from the live bus.
-`--execution native` is a diagnostic that stops on missing generated code.
 `execution_stats` reports the selected mode, native/interpreted instruction
-counts, and first/last fallback PCs. Integer execution is implemented separately
+counts, fallback runs, withdrawn functions and first/last fallback PCs. At exit
+the runtime prints `interpreter fallback runs=... instructions=...` and one
+`miss 0x...` line per run-entry PC (runs, instructions, first frame): these
+are the coverage leads. Finite reports carry `fallback_instructions`,
+`fallback_runs` and `withdrawn_functions`. Integer execution is implemented separately
 in the emitter and interpreter. Floating-point and bit-string helpers are
 shared, as are devices and instruction timing; comparing these two modes alone
 therefore cannot establish independent hardware accuracy.
@@ -115,9 +123,12 @@ reconnection, clean quit, and save round-trips/rejection.
 
 The method follows the independent-state, first-divergence and injected-fault
 requirements in the sibling PSX `docs/internal/COSIM_ORACLE.md` and SNES
-`SNES_COSIM.md`. Virtual Boy fallback remains available in production as
-explicitly requested for this project. `VBRECOMP_DEBUG_TOOLS=OFF` removes the
-TCP/diagnostic frontend; `VBRECOMP_CPUHOOK=OFF` removes CPU trace recording.
+`SNES_COSIM.md`. Virtual Boy fallback runs in every build, production
+included (see Execution above).
+`VBRECOMP_DEBUG_TOOLS` defaults to ON; the production build sets it OFF, which
+removes the TCP/diagnostic frontend; the always-on rings (wtrace, fntrace, frame
+ring) still record. `VBRECOMP_CPUHOOK=OFF` (the default) removes CPU trace
+recording.
 
 ## Integration evidence
 

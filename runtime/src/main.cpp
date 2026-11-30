@@ -63,6 +63,7 @@ static double process_cpu_seconds() {
 static int can_pause_session(){return !vb_netplay_enabled() && vb_game_host_can_pause();}
 #include "vb_sha256.h"
 #include "rom_patch.h"
+#include "native_guard.h"
 #include "stub_abort.h"
 #include "ring_frame.h"
 #include "timer.h"
@@ -70,6 +71,7 @@ static int can_pause_session(){return !vb_netplay_enabled() && vb_game_host_can_
 #include "vip_gpu_raster.h"
 #include "vsu.h"
 #include "watchdog.h"
+#include "wram_hash.h"
 #include "wtrace.h"
 #include "fntrace.h"
 
@@ -118,7 +120,8 @@ static void print_help(const char* argv0) {
         "  --rewind-frames N  Keep 2..512 local snapshots; F8 opens rewind.\n"
         "  --rewind-interval N  Frames per snapshot (1..60; CLI depth defaults 1).\n"
         "  --paused         Start paused (requires debug tools).\n"
-        "  --execution MODE native (default).\n"
+        "  --execution MODE hybrid (default: generated code, counted interpreter\n"
+        "                   fallback on any dispatch miss) or interpreter (diagnostic).\n"
         "  --save PATH      Cartridge save (64KiB, saved on clean exit).\n"
         "  --no-save        Disable cartridge save loading/writing.\n"
         "  --launcher       Always open the game launcher.\n"
@@ -162,9 +165,30 @@ static std::atomic<int> s_runtime_audio_volume{100};
 static std::atomic<bool> s_state_modal{false};
 static bool s_lobby_requested;
 static unsigned s_history_interval=1;
-struct VbHostCapture { const uint32_t* pixels; int width, height; };
+/* Presentation decisions for one frame's CPU picture (the portable presenter's
+ * image and the host-capture/screenshot image). */
+struct VbHostPicture {
+    const CPUState* cpu = nullptr;
+    int seat = -1;
+    bool game_video = false, both_eyes = false, anaglyph = false;
+    int width = 0, height = 0;
+};
+static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* pixels);
+/* Host capture of the last presented frame. When the GPU raster presented,
+ * the CPU picture was not composed; `pending` composes it into `target` on
+ * the first capture request (the guest has not run since that present). */
+struct VbHostCapture {
+    const uint32_t* pixels; int width, height;
+    VbHostPicture pending; uint32_t* target = nullptr;
+};
+static uint64_t s_cpu_pictures_produced, s_cpu_pictures_skipped, s_cpu_pictures_on_demand;
 static int vb_capture_host(const char* path, void* context) {
-    const auto* frame = static_cast<VbHostCapture*>(context);
+    auto* frame = static_cast<VbHostCapture*>(context);
+    if (frame->pending.cpu && frame->target) {
+        vb_compose_host_picture(frame->pending, frame->target);
+        frame->pending = VbHostPicture{};
+        ++s_cpu_pictures_on_demand;
+    }
     return vb_write_png_32bpp(path, frame->width, frame->height, frame->pixels);
 }
 static int vb_inject_host_input(int device,int value,int pressed,int repeat,void* context) {
@@ -447,6 +471,66 @@ static uint16_t pad_from_gamecontroller(bool* out_connected) {
     if (out_connected) *out_connected = true;
     return vb_host_controller_pad(s_pad, vb_host_config);
 }
+
+/* Compose the CPU picture: game video, renderer viewport, recolor or the
+ * faithful framebuffer, then overrides, anaglyph and the runtime overlay. */
+static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_pixels) {
+    const int tex_w = picture.width, tex_h = picture.height;
+    const bool both_eyes = picture.both_eyes, anaglyph = picture.anaglyph;
+    const uint32_t pc = picture.cpu ? picture.cpu->pc : 0;
+    /* Opt-in full-screen recolor uses the recolored present path;
+     * otherwise the faithful render. */
+    if(picture.game_video) {
+        if(!vb_game_host_video_render(picture.seat,0,tex_pixels,tex_w,tex_h))
+            vb_stub_abort("game presentation unavailable",pc,0);
+        if(anaglyph && !vb_game_host_video_render(picture.seat,1,tex_pixels+size_t(tex_w)*tex_h,tex_w,tex_h))
+            vb_stub_abort("right game presentation unavailable",pc,0);
+    } else if (vb_renderer_active() || (anaglyph && tex_w != VB_RT_EYE_W)) {
+        if (!vb_renderer_present_viewport(0, tex_w, tex_pixels))
+            vb_stub_abort("viewport frame unavailable", pc, tex_w);
+        if (both_eyes && !vb_renderer_present_viewport(1, tex_w, tex_pixels + tex_w * VB_RT_EYE_H))
+            vb_stub_abort("right viewport frame unavailable", pc, tex_w);
+    } else if (vb_recolor_active()) {
+        vb_vip_render_framebuffer_recolored(0, &tex_pixels[0]);
+        if (both_eyes) {
+            vb_vip_render_framebuffer_recolored(1,
+                &tex_pixels[VB_RT_EYE_H * VB_RT_EYE_W]);
+        }
+    } else {
+        vb_vip_render_framebuffer(0, &tex_pixels[0]);
+        if (both_eyes) {
+            vb_vip_render_framebuffer(1,
+                &tex_pixels[VB_RT_EYE_H * VB_RT_EYE_W]);
+        }
+    }
+
+    /* Opt-in override overlays (experiment): composite the colored
+     * RGBA replacements over the faithful framebuffer, per eye, using
+     * the draw-list slot matching the displayed buffer. No-op when
+     * VBRECOMP_OVERRIDES is unset (empty list), so output is unchanged. */
+    if (!picture.game_video && vb_overrides_active()) {
+        int slot = vb_vip_display_fb() & 1;
+        static uint32_t center[VB_RT_EYE_W * VB_RT_EYE_H];
+        for (int eye = 0; eye < (both_eyes ? 2 : 1); ++eye) {
+            uint32_t* image = tex_pixels + eye * tex_w * VB_RT_EYE_H;
+            int margin = (tex_w - VB_RT_EYE_W) / 2;
+            for (int y = 0; y < VB_RT_EYE_H; ++y)
+                std::memcpy(center + y * VB_RT_EYE_W, image + y * tex_w + margin, VB_RT_EYE_W * sizeof(uint32_t));
+            vb_overlay_composite(center, VB_RT_EYE_W, VB_RT_EYE_H, eye, slot);
+            for (int y = 0; y < VB_RT_EYE_H; ++y)
+                std::memcpy(image + y * tex_w + margin, center + y * VB_RT_EYE_W, VB_RT_EYE_W * sizeof(uint32_t));
+        }
+    }
+
+    if(anaglyph)
+        vb_stereo_anaglyph(tex_pixels,tex_pixels+size_t(tex_w)*tex_h,size_t(tex_w)*tex_h);
+
+#if defined(RECOMP_LAUNCHER)
+    recomp_runtime_ui_render_argb8888(s_runtime_ui, tex_pixels,
+                                       tex_w, tex_h,
+                                       tex_w * (int)sizeof(uint32_t));
+#endif
+}
 #endif  /* VB_RUNTIME_HAVE_SDL */
 
 #if VB_RUNTIME_HAVE_SDL
@@ -473,6 +557,32 @@ static void vb_sdl_audio_cb(void* /*ud*/, Uint8* stream, int len) {
 }
 #endif
 
+/* Exit report for the counted interpreter fallback. Each miss entry is the PC
+ * where generated code had no route (or a withdrawn one): a coverage lead. */
+static void print_fallback_report() {
+    std::vector<VbFallbackMiss> misses;
+    for(unsigned slot=0;slot<VB_FALLBACK_MISS_CAPACITY;++slot) {
+        VbFallbackMiss row;
+        if(vb_fallback_miss_get(slot,&row))misses.push_back(row);
+    }
+    std::sort(misses.begin(),misses.end(),[](const VbFallbackMiss& a,const VbFallbackMiss& b) {
+        return a.instructions!=b.instructions ? a.instructions>b.instructions : a.pc<b.pc;
+    });
+    std::printf("vb-runtime: interpreter fallback runs=%llu instructions=%llu miss_entries=%zu%s "
+                "withdrawn_functions=%u/%u\n",
+        (unsigned long long)vb_fallback_runs(),(unsigned long long)vb_execution.fallback,misses.size(),
+        vb_fallback_miss_overflow()?"+":"",vb_native_withdrawn_functions(),vb_native_function_count());
+    const size_t shown=misses.size()<64?misses.size():64;
+    for(size_t i=0;i<shown;++i)
+        std::printf("vb-runtime:   miss 0x%08X runs=%llu instructions=%llu first_frame=%u\n",misses[i].pc,
+            (unsigned long long)misses[i].runs,(unsigned long long)misses[i].instructions,misses[i].first_frame);
+    if(shown<misses.size())std::printf("vb-runtime:   ... %zu more miss entries\n",misses.size()-shown);
+    if(vb_fallback_miss_overflow())
+        std::printf("vb-runtime:   %llu runs started after the miss table filled\n",
+            (unsigned long long)vb_fallback_miss_overflow());
+    std::fflush(stdout);
+}
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     // Windows' narrow CRT argv can lose Unicode paths before filesystem code
@@ -493,7 +603,7 @@ int main(int argc, char** argv) {
     for(auto& value:utf8_args)utf8_argv.push_back(value.data());
     utf8_argv.push_back(nullptr);argc=wide_count;argv=utf8_argv.data();
 #endif
-    vb_execution.mode=VB_EXEC_NATIVE;
+    vb_execution.mode=VB_EXEC_HYBRID;
     int port = VB_DEFAULT_DEBUG_PORT;
     bool hidden_window=false;
     const char* rom_path = nullptr;
@@ -541,7 +651,13 @@ int main(int argc, char** argv) {
             rom_path = argv[++i];
         } else if (a == "--execution" && i + 1 < argc) {
             std::string mode=argv[++i];
-            if(mode=="native") vb_execution.mode=VB_EXEC_NATIVE;
+            if(mode=="hybrid") vb_execution.mode=VB_EXEC_HYBRID;
+            else if(mode=="interpreter") vb_execution.mode=VB_EXEC_INTERPRETER;
+            else if(mode=="native") {
+                std::puts("--execution native was removed: dispatch misses always run on the counted "
+                          "interpreter fallback (see the exit report).");
+                return 2;
+            }
             else { std::puts("Invalid --execution mode"); return 2; }
         } else if (a == "--gpu-pass-timing") {
             gpu_pass_timing=true;
@@ -776,7 +892,7 @@ int main(int argc, char** argv) {
     int               tex_h = stereo && !vb_stereo_anaglyph_enabled() ? VB_RT_EYE_H * 2 : VB_RT_EYE_H;
     std::vector<uint32_t> tex_storage(VB_VIEWPORT_MAX_WIDTH * VB_RT_EYE_H * 2);
     uint32_t*         tex_pixels = tex_storage.data();
-    VbHostCapture host_capture{tex_pixels, tex_w, tex_h};
+    VbHostCapture host_capture{tex_pixels, tex_w, tex_h, {}, nullptr};
     if (!headless) vb_debug_server_set_host_capture(vb_capture_host, &host_capture);
 #if defined(RECOMP_LAUNCHER)
     VbRuntimeUiContext runtime_ui_context = {};
@@ -1309,72 +1425,17 @@ int main(int argc, char** argv) {
             tex_storage.resize(size_t(tex_w)*tex_h*(anaglyph?2u:1u));
             tex_pixels=tex_storage.data();
 
-            /* Opt-in full-screen recolor uses the recolored present path;
-             * otherwise the faithful render. */
-            const bool recolor = vb_recolor_active();
-            if(game_video) {
-                if(!vb_game_host_video_render(view_seat,0,tex_pixels,tex_w,tex_h))
-                    vb_stub_abort("game presentation unavailable",cpu.pc,0);
-                if(anaglyph && !vb_game_host_video_render(view_seat,1,tex_pixels+size_t(tex_w)*tex_h,tex_w,tex_h))
-                    vb_stub_abort("right game presentation unavailable",cpu.pc,0);
-            } else if (vb_renderer_active() || (anaglyph && tex_w != VB_RT_EYE_W)) {
-                if (!vb_renderer_present_viewport(0, tex_w, tex_pixels))
-                    vb_stub_abort("viewport frame unavailable", cpu.pc, tex_w);
-                if (both_eyes && !vb_renderer_present_viewport(1, tex_w, tex_pixels + tex_w * VB_RT_EYE_H))
-                    vb_stub_abort("right viewport frame unavailable", cpu.pc, tex_w);
-            } else if (recolor) {
-                vb_vip_render_framebuffer_recolored(0, &tex_pixels[0]);
-                if (both_eyes) {
-                    vb_vip_render_framebuffer_recolored(1,
-                        &tex_pixels[VB_RT_EYE_H * VB_RT_EYE_W]);
-                }
-            } else {
-                vb_vip_render_framebuffer(0, &tex_pixels[0]);
-                if (both_eyes) {
-                    vb_vip_render_framebuffer(1,
-                        &tex_pixels[VB_RT_EYE_H * VB_RT_EYE_W]);
-                }
-            }
-
-            /* Opt-in override overlays (experiment): composite the colored
-             * RGBA replacements over the faithful framebuffer, per eye, using
-             * the draw-list slot matching the displayed buffer. No-op when
-             * VBRECOMP_OVERRIDES is unset (empty list) â‡’ unchanged output. */
-            if (!game_video && vb_overrides_active()) {
-                int slot = vb_vip_display_fb() & 1;
-                static uint32_t center[VB_RT_EYE_W * VB_RT_EYE_H];
-                for (int eye = 0; eye < (both_eyes ? 2 : 1); ++eye) {
-                    uint32_t* image = tex_pixels + eye * tex_w * VB_RT_EYE_H;
-                    int margin = (tex_w - VB_RT_EYE_W) / 2;
-                    for (int y = 0; y < VB_RT_EYE_H; ++y)
-                        std::memcpy(center + y * VB_RT_EYE_W, image + y * tex_w + margin, VB_RT_EYE_W * sizeof(uint32_t));
-                    vb_overlay_composite(center, VB_RT_EYE_W, VB_RT_EYE_H, eye, slot);
-                    for (int y = 0; y < VB_RT_EYE_H; ++y)
-                        std::memcpy(image + y * tex_w + margin, center + y * VB_RT_EYE_W, VB_RT_EYE_W * sizeof(uint32_t));
-                }
-            }
-
-            if(anaglyph)
-                vb_stereo_anaglyph(tex_pixels,tex_pixels+size_t(tex_w)*tex_h,size_t(tex_w)*tex_h);
-
-#if defined(RECOMP_LAUNCHER)
-            recomp_runtime_ui_render_argb8888(s_runtime_ui, tex_pixels,
-                                               tex_w, tex_h,
-                                               tex_w * (int)sizeof(uint32_t));
-#endif
-
-            int output_w=tex_w,output_h=tex_h;
-            const uint32_t* output=tex_pixels;
-            SDL_Texture* output_texture=tex;
-            if(vb_state_ui_mode()) {
-                output=vb_state_ui_render(&output_w,&output_h);output_texture=state_tex;
-            }
-            host_capture={output,output_w,output_h};
+            /* Decide who owns the picture before producing one. The GPU raster
+             * draws from the frozen VIP jobs, so when it presents nothing reads
+             * the CPU picture: it is composed only for the portable presenter,
+             * or on demand for a host capture (screenshot) of a GPU frame. */
+            const VbHostPicture picture{&cpu,view_seat,game_video,both_eyes,anaglyph,tex_w,tex_h};
             /* Ordinary1x, including CLI1, retains the legacy path. GPU1 is only
-             * an explicit finite pass-profiling control. */
+             * an explicit finite pass-profiling control. A state-UI frame
+             * presents its own panel, so the stock texture width decides. */
             bool use_gpu=VB_GPU_RASTER && (vb_host_config.internal_scale>1 || (measure_runtime && gpu_pass_timing && requested_internal_scale==1)) && !game_video && !vb_renderer_active()
                 && !vb_recolor_active() && !vb_overrides_active() && !vb_state_ui_mode()
-                && !vb_host_config.filter && !anaglyph && output_w==384 && !capture_mode;
+                && !vb_host_config.filter && !anaglyph && tex_w==384 && !capture_mode;
 #if defined(RECOMP_LAUNCHER)
             use_gpu=use_gpu && !recomp_runtime_ui_is_open(s_runtime_ui);
 #if defined(RECOMP_RUNTIME_UI_HAS_TOAST)
@@ -1385,8 +1446,20 @@ int main(int argc, char** argv) {
             vb_vip_raster_set_active(qualified_gpu);
             const bool gpu_presented=qualified_gpu && gpu_raster.present_current(win,vb_vip_display_fb()&1,stereo,
                 (unsigned)vb_host_config.internal_scale,win_w,win_h,!measure_runtime);
-            if(!gpu_presented) {
+            if(gpu_presented) {
+                ++s_cpu_pictures_skipped;
+                host_capture={tex_pixels,tex_w,tex_h,picture,tex_pixels};
+            } else {
             if(qualified_gpu)vb_vip_raster_set_active(0);
+            vb_compose_host_picture(picture,tex_pixels);
+            ++s_cpu_pictures_produced;
+            int output_w=tex_w,output_h=tex_h;
+            const uint32_t* output=tex_pixels;
+            SDL_Texture* output_texture=tex;
+            if(vb_state_ui_mode()) {
+                output=vb_state_ui_render(&output_w,&output_h);output_texture=state_tex;
+            }
+            host_capture={output,output_w,output_h,{},nullptr};
             ++gpu_cpu_present_fallbacks;
             if(gpu_pass_timing)gpu_raster.legacy_begin(win,ren);
             SDL_UpdateTexture(output_texture, nullptr, output,
@@ -1457,6 +1530,7 @@ int main(int argc, char** argv) {
 
     vb_capture_finish();
     vb_watchdog_stop();
+    print_fallback_report();
     if (benchmark_frames) {
         if(cpu.frame!=benchmark_frames || benchmark_seconds<=0) {
             std::fprintf(stderr,"Finite runtime stopped before completion: frame=%u target=%u seconds=%.9f\n",
@@ -1473,8 +1547,11 @@ int main(int argc, char** argv) {
         vb_viewport_capture_costs(&capture_bytes,&reused_capture_pages);
         unsigned video_active=0,video_dummy=0,renderer_flags=0,renderer_opengl=0;
         VbVipGpuRasterCosts gpu_costs{},legacy_costs{};uint64_t gpu_fallbacks=0;
+        uint64_t pictures_produced=0,pictures_skipped=0,pictures_on_demand=0;
 #if VB_RUNTIME_HAVE_SDL
         gpu_costs=gpu_raster.costs();legacy_costs=gpu_raster.legacy_costs();gpu_fallbacks=gpu_cpu_present_fallbacks;
+        pictures_produced=s_cpu_pictures_produced;pictures_skipped=s_cpu_pictures_skipped;
+        pictures_on_demand=s_cpu_pictures_on_demand;
         const char* video_driver=SDL_GetCurrentVideoDriver();
         video_active=video_driver!=nullptr;video_dummy=video_driver && !std::strcmp(video_driver,"dummy");
         SDL_RendererInfo renderer_info{};
@@ -1486,6 +1563,7 @@ int main(int argc, char** argv) {
         const int report_bytes=std::printf("VBRECOMP_BENCHMARK {\"frames\":%u,\"seconds\":%.9f,\"fps\":%.3f,"
             "\"process_cpu_seconds\":%.9f,\"cycles\":%llu,\"pc\":%u,\"wram_sha256\":\"%s\","
             "\"native_instructions\":%llu,\"interpreted_instructions\":%llu,\"fallback_instructions\":%llu,"
+            "\"fallback_runs\":%llu,\"withdrawn_functions\":%u,"
             "\"presents\":%llu,\"synthesized_audio_frames\":%llu,\"host_service_iterations\":%llu,\"host_service_cycles\":%u,"
             "\"snapshot_allocations\":%llu,\"snapshot_payload_bytes_copied\":%llu,"
             "\"history_preview_renders\":%llu,\"history_preview_pixels\":%llu,"
@@ -1504,11 +1582,13 @@ int main(int argc, char** argv) {
             "\"legacy_gpu_timer_available\":%u,\"legacy_gpu_source_upload_nanoseconds\":%llu,"
             "\"legacy_gpu_raster_compose_nanoseconds\":%llu,\"legacy_gpu_nanoseconds\":%llu,"
             "\"legacy_gpu_timed_frames\":%llu,\"legacy_gpu_timer_pending\":%llu,\"legacy_gpu_timer_skipped\":%llu,"
-            "\"legacy_gpu_upload_bytes\":%llu,"
+            "\"legacy_gpu_upload_bytes\":%llu,\"wram_fingerprints\":%llu,"
+            "\"cpu_pictures_produced\":%llu,\"cpu_pictures_skipped\":%llu,\"cpu_pictures_on_demand\":%llu,"
             "\"workload_scope\":\"%s\"}\n",
             cpu.frame,benchmark_seconds,cpu.frame/benchmark_seconds,benchmark_cpu_seconds,
             (unsigned long long)cpu.cycles,cpu.pc,hash,(unsigned long long)vb_execution.native_instructions,
             (unsigned long long)vb_execution.interpreted,(unsigned long long)vb_execution.fallback,
+            (unsigned long long)vb_fallback_runs(),vb_native_withdrawn_functions(),
             (unsigned long long)present_count,(unsigned long long)vb_vsu_total_frames(),
             (unsigned long long)host_service_iterations,(unsigned)VBRECOMP_HOST_SERVICE_CYCLES,
             (unsigned long long)(capture_costs.allocations-initial_capture_costs.allocations),
@@ -1535,7 +1615,9 @@ int main(int argc, char** argv) {
             (unsigned)legacy_costs.timer_available,(unsigned long long)legacy_costs.gpu_source_upload_nanoseconds,
             (unsigned long long)legacy_costs.gpu_raster_compose_nanoseconds,(unsigned long long)legacy_costs.gpu_nanoseconds,
             (unsigned long long)legacy_costs.timed_frames,(unsigned long long)legacy_costs.timer_pending,(unsigned long long)legacy_costs.timer_skipped,
-            (unsigned long long)legacy_costs.upload_bytes,
+            (unsigned long long)legacy_costs.upload_bytes,(unsigned long long)vb_wram_hash_computed(),
+            (unsigned long long)pictures_produced,(unsigned long long)pictures_skipped,
+            (unsigned long long)pictures_on_demand,
             measure_runtime?"uncapped-full-runtime":"headless-core");
         // The finite-run contract requires a durable result before frontend,
         // audio and allocator teardown. Treat an output error as a failed run.

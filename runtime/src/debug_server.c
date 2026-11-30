@@ -16,6 +16,7 @@
 #include "game_host.h"
 #include "netplay.h"
 #include "v810_interpreter.h"
+#include "native_guard.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -86,9 +87,11 @@ int vb_debug_server_start(int port,CPUState* cpu) {
     s_server=diag_server_create((uint16_t)port);
     if(!s_server)return -1;
     if(!diag_server_raw_handler(s_server,receive_line,NULL)){diag_server_destroy(s_server);s_server=NULL;return -2;}
+    /* This server is the WRAM fingerprint ring's reader; record from here on. */
+    vb_wram_hash_set_reader(1);
     return 0;
 }
-void vb_debug_server_stop(void) {diag_server_destroy(s_server);s_server=NULL;}
+void vb_debug_server_stop(void) {vb_wram_hash_set_reader(0);diag_server_destroy(s_server);s_server=NULL;}
 /* ---- Command parsing ---- */
 /* The protocol is line-based. A request is one of:
  *   - bare command:   "ping\n"
@@ -1413,10 +1416,11 @@ static void dispatch_line(char* line) {
         }
     }
     else if (strcmp(cmd, "execution_stats") == 0) {
-        char result[384];
-        snprintf(result,sizeof(result),"{\"ok\":true,\"id\":%lld,\"mode\":%d,\"interpreted\":%llu,\"fallback\":%llu,\"native_entries\":%llu,\"first_fallback_pc\":%u,\"last_fallback_pc\":%u,\"native_instructions\":%llu,\"stopped\":%d}",
+        char result[512];
+        snprintf(result,sizeof(result),"{\"ok\":true,\"id\":%lld,\"mode\":%d,\"interpreted\":%llu,\"fallback\":%llu,\"fallback_runs\":%llu,\"withdrawn_functions\":%u,\"native_entries\":%llu,\"first_fallback_pc\":%u,\"last_fallback_pc\":%u,\"native_instructions\":%llu,\"stopped\":%d}",
                  id,vb_execution.mode,(unsigned long long)vb_execution.interpreted,
-                 (unsigned long long)vb_execution.fallback,(unsigned long long)vb_execution.native_entries,
+                 (unsigned long long)vb_execution.fallback,(unsigned long long)vb_fallback_runs(),vb_native_withdrawn_functions(),
+                 (unsigned long long)vb_execution.native_entries,
                  vb_execution.first_fallback_pc,vb_execution.last_fallback_pc,(unsigned long long)vb_execution.native_instructions,vb_execution.stopped);
         send_response(result);
     }

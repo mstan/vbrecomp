@@ -1,4 +1,6 @@
-/* Trusted, data-only cartridge assets. Never patch generated instructions. */
+/* Guarded in-memory cartridge plans. Spans may cover data or instructions:
+ * generated functions whose bytes an enabled plan changes are withdrawn and
+ * run on the counted interpreter fallback (native_guard.h). */
 #pragma once
 #include <stdint.h>
 #ifdef __cplusplus
@@ -15,7 +17,7 @@ typedef struct VbRomDataPatch {
  * thread. Every span is guarded before any write; source OR target is accepted
  * for idempotence/restoration. Disable the old plan before selecting another.
  * Return 0 on invalid/overlapping spans, bounds errors, or guard mismatch.
- * No file writes. Game authors must audit all spans against generated code. */
+ * No file writes. */
 int vb_rom_patch_select(const VbRomDataPatch* patches, unsigned count, int enabled);
 
 /* Host only: call after the loaded original ROM passes identity verification. */
