@@ -4,7 +4,7 @@ Listeners bind to localhost, one client per process: runtime port 4390 and
 Beetle port 4391, overridden by `--port`. Start with `--paused` for deterministic
 control. The listener needs `VBRECOMP_DEBUG_TOOLS=ON` (the default); per-instruction
 history also needs `VBRECOMP_CPUHOOK=ON` (default OFF). Production builds set both
-OFF and open no listener.
+OFF and open no listener; the always-on rings still record in every build.
 
 Send one JSON object per LF-terminated line (CRLF accepted). Fragmented and
 coalesced TCP packets are supported. Integer `id` values are echoed, including

@@ -126,8 +126,9 @@ requirements in the sibling PSX `docs/internal/COSIM_ORACLE.md` and SNES
 `SNES_COSIM.md`. Virtual Boy fallback runs in every build, production
 included (see Execution above).
 `VBRECOMP_DEBUG_TOOLS` defaults to ON; the production build sets it OFF, which
-removes the TCP/diagnostic frontend and its rings. `VBRECOMP_CPUHOOK=OFF` (the
-default) removes CPU trace recording.
+removes the TCP/diagnostic frontend; the always-on rings (wtrace, fntrace, frame
+ring) still record. `VBRECOMP_CPUHOOK=OFF` (the default) removes CPU trace
+recording.
 
 ## Integration evidence
 

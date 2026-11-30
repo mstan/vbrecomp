@@ -87,24 +87,24 @@ function(vb_add_runtime_target TARGET)
         ${VB_RUNTIME_DIR}/src/png_write.c
         ${VB_RUNTIME_DIR}/src/headless_capture.cpp
         ${VB_RUNTIME_DIR}/src/ring_frame.c
+        # Always-on rings in every build, release included: the 1M-entry
+        # write-trace ring (wtrace) and the 256K function-entry ring (fntrace).
+        ${VB_RUNTIME_DIR}/src/wtrace.c
+        ${VB_RUNTIME_DIR}/src/fntrace.c
         ${VB_RUNTIME_DIR}/src/stub_abort.c
         ${VB_RUNTIME_DIR}/src/watchdog.cpp
     )
 
-    # Prod-vs-debug TCP strip. VBRECOMP_DEBUG_TOOLS (option in vbrecomp/CMakeLists.txt,
-    # default ON) keeps the always-on dev tooling: the TCP debug server, the 1M-entry
-    # write-trace ring (wtrace), and the 256K function-entry ring (fntrace). OFF
-    # (release: tools/build-linux.sh --config prod) compiles vb_trace_stub.c instead —
-    # no-op definitions of the same symbols — so the runtime links but opens no port
-    # and carries no rings.
+    # VBRECOMP_DEBUG_TOOLS (option in vbrecomp/CMakeLists.txt) selects the TCP
+    # debug server and the opt-in CPU-hook recorder. The production build
+    # (tools/build_game.ps1 -Production) sets it OFF and compiles
+    # debug_server_off.c: no listener, no external pause. The rings above stay.
     if(VBRECOMP_DEBUG_TOOLS)
         list(APPEND _runtime_sources
             ${VB_RUNTIME_DIR}/src/debug_server.c
-            ${VB_RUNTIME_DIR}/src/wtrace.c
-            ${VB_RUNTIME_DIR}/src/fntrace.c
             ${VB_RUNTIME_DIR}/src/cpuhook.c)
     else()
-        list(APPEND _runtime_sources ${VB_RUNTIME_DIR}/src/vb_trace_stub.c)
+        list(APPEND _runtime_sources ${VB_RUNTIME_DIR}/src/debug_server_off.c)
     endif()
 
     # Pick exactly one source of dispatch — never both. The build
@@ -207,7 +207,6 @@ function(vb_add_runtime_target TARGET)
         VB_NATIVE_REGIONS=$<BOOL:${VBRECOMP_NATIVE_REGIONS}>
         VB_NATIVE_DISPATCH=$<BOOL:${VBRECOMP_NATIVE_DISPATCH}>
         VB_INTERPRETER_BATCH=$<BOOL:${VBRECOMP_INTERPRETER_BATCH}>
-        VB_TRACE_RECORDING=$<BOOL:${VBRECOMP_DEBUG_TOOLS}>
         VB_DEFAULT_DEBUG_PORT=${VB_DEBUG_PORT}
         VB_DEFAULT_WINDOW_TITLE="${VB_WINDOW_TITLE}"
     )

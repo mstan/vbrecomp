@@ -10,10 +10,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
-# Always-on ring buffer rule (per ~/.claude/CLAUDE.md) is a hard requirement;
-# the build never disables ring buffers in release. We expose a knob anyway
-# in case someone wants to drop the heartbeat thread on embedded targets.
-option(VBRECOMP_DEBUG_TOOLS "Build the runtime with the TCP debug server + rings" ON)
+# Always-on ring buffer rule (per ~/.claude/CLAUDE.md) is a hard requirement:
+# every build records the rings, release included. This option only selects
+# the TCP debug server (and the opt-in CPU hook); production sets it OFF.
+option(VBRECOMP_DEBUG_TOOLS "Build the runtime with the TCP debug server" ON)
 option(VBRECOMP_CPUHOOK "Record per-instruction CPU state for oracle comparisons" OFF)
 option(VBRECOMP_NATIVE_READS "Use qualified direct ordinary-memory reads" ON)
 option(VBRECOMP_NATIVE_WRITES "Specialize ordinary stores while retaining all write observations" ON)
@@ -341,12 +341,12 @@ if(BUILD_TESTING)
     foreach(_source IN LISTS _state_runtime_sources)
         string(FIND "${_source}" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/" _core_prefix)
         get_filename_component(_name "${_source}" NAME)
-        if(_core_prefix EQUAL 0 AND NOT _name MATCHES "^(main\\.cpp|host\\.cpp|debug_server\\.c|wtrace\\.c|fntrace\\.c|cpuhook\\.c|vb_trace_stub\\.c)$")
+        if(_core_prefix EQUAL 0 AND NOT _name MATCHES "^(main\\.cpp|host\\.cpp|debug_server\\.c|cpuhook\\.c|debug_server_off\\.c)$")
             list(APPEND _state_core_sources "${_source}")
         endif()
     endforeach()
     add_executable(vb-state-extension-test runtime/tests/state_extension_test.cpp
-        ${_state_core_sources} runtime/src/vb_trace_stub.c runtime/src/no_game_linked.c)
+        ${_state_core_sources} runtime/src/debug_server_off.c runtime/src/no_game_linked.c)
     target_include_directories(vb-state-extension-test PRIVATE runtime/include lib/retcomm-rbengine/include)
     target_sources(vb-state-extension-test PRIVATE lib/retcomm-rbengine/src/snap/rbe_snap_ring.c)
     target_compile_features(vb-state-extension-test PRIVATE cxx_std_17)

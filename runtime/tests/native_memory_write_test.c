@@ -1,7 +1,6 @@
 /* Differential contract against the original bus writer, including complete
  * pre-store CPU/trace/observer state, virtual aliases and device ordering. */
 #define VBRECOMP_NATIVE_WRITES 1
-#define VB_TRACE_RECORDING 1
 #include "../src/memory.c"
 #include <assert.h>
 

@@ -83,7 +83,7 @@ A bare `cmake -S . -B build` is a development configuration: `VBRECOMP_DEBUG_TOO
 (TCP debug server plus the always-on wtrace/fntrace rings), `VBRECOMP_CPUHOOK=OFF`,
 and build type Debug on single-config generators. The production build passes
 `-DCMAKE_BUILD_TYPE=Release -DVBRECOMP_DEBUG_TOOLS=OFF -DVBRECOMP_CPUHOOK=OFF`
-(no TCP server, no rings); the per-game `tools/build_game.ps1` does this with
+(no TCP server; the always-on rings still record); the per-game `tools/build_game.ps1` does this with
 `-Production` and otherwise passes `ON` for both.
 
 The commands above produce a generic `vb-runtime` linked against `no_game_linked.c`.
