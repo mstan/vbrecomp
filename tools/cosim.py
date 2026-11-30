@@ -24,9 +24,9 @@ class Runner(TestSession):
     def __init__(self, exe, rom, mode, port, directory, extra=(), window=False):
         self.directory=Path(directory).resolve();self.directory.mkdir(parents=True,exist_ok=True)
         self.exe=Path(exe).resolve();self.rom=Path(rom).resolve()
-        # Legacy qualification callers used this name before native-only
-        # dispatch became the default. It never enables interpreter fallback.
-        if mode=="hybrid":mode="native"
+        # The runtime has no native-only mode: misses always use the counted
+        # interpreter fallback. Older callers passing "native" mean hybrid.
+        if mode=="native":mode="hybrid"
         if window and mode=="oracle":raise ValueError("Windowed runtime fixture requires a runtime backend")
         command=[str(self.exe),"--rom",str(self.rom),"--no-launcher" if window else "--headless","--paused","--port",str(port),*extra]
         if mode!="oracle":

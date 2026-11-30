@@ -9,8 +9,12 @@ The driver discovers functions via the CFG-aware walker and writes C bodies,
 an exact-PC dispatch source, a header and a CMake source manifest to `--out`.
 Bodies are partitioned at function boundaries using `--unit-instructions`
 (default 8192; 0 selects one body source). `--limit N` truncates the function
-set; native-only execution stops on missing entries, while hybrid mode uses
-instruction-level interpreter fallback.
+set; missing entries run on the counted interpreter fallback.
+
+`--omit-function PC` (repeatable) and `--omit-every N` build fallback
+qualification variants: the named or every Nth discovered function is left
+out, so code the game really executes runs on the interpreter fallback and its
+output can be compared with the full build.
 
 `--seeds-toml PATH` reads a per-cart toml and treats its
 `[functions].seeds = ["0xFFF8...", ...]` list as extra function-
@@ -54,6 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="per-cart toml file with explicit "
                         "[functions].seeds = [...] PCs to seed CFG "
                         "discovery alongside RESET_VECTOR + handlers")
+    p.add_argument("--omit-function", action="append", default=[], metavar="PC",
+                   type=lambda s: int(s, 16) if s.lower().startswith("0x") else int(s),
+                   help="leave this discovered function out (fallback qualification; repeatable)")
+    p.add_argument("--omit-every", type=int, default=None, metavar="N",
+                   help="leave out every Nth discovered function in start-PC order "
+                        "(fallback qualification)")
     return p
 
 
@@ -108,7 +118,12 @@ def main(argv: list[str] | None = None) -> int:
     result = recompile_rom(img, module_name=module,
                            function_limit=args.limit,
                            extra_seeds=extra_seeds or None,
-                           unit_instruction_limit=args.unit_instructions or None)
+                           unit_instruction_limit=args.unit_instructions or None,
+                           omit_functions=args.omit_function or None,
+                           omit_every=args.omit_every)
+    if args.omit_function or args.omit_every:
+        print(f"Omitted: {len(args.omit_function)} named, every {args.omit_every or '-'}th "
+              f"(fallback qualification build)")
 
     if not result.files:
         print("error: codegen produced no output (function discovery "

@@ -30,7 +30,7 @@ python tools/debug_client.py breakpoint pc=-1
 | `get_registers` | PC, all GPRs, packed PSW, exception registers, frame. Runtime also reports cycles. |
 | `step` | Runtime only, paused non-halted CPU, `count=1..1000000`; stops after count or on HALT/breakpoint. Poll `execution_stats.stopped`. |
 | `breakpoint` | Runtime only, one even `pc`; `-1` clears. Resume skips a breakpoint at the current PC once. |
-| `execution_stats` | Runtime only: mode, native entries/instructions, interpreted/fallback counts, first/last fallback PC, stopped state. |
+| `execution_stats` | Runtime only: mode, native entries/instructions, interpreted/fallback counts, fallback runs, withdrawn generated functions, first/last fallback PC, stopped state. |
 | `set_input`, `clear_input` | `pad` or `mask` uses pressed hardware bits. A=4, Start=4096; a TCP override remains active in a window until `clear_input`; `pad_state` also includes connected bit 2. |
 | `read_ram` | `addr`, `len=1..65536`. Hex bytes. Runtime rejects unmapped ranges. Oracle exposes VIP RAM, WRAM, SRAM, ROM; inspect `filled` for unsupported regions. |
 | `write_ram` | Paused VIP RAM/WRAM/SRAM byte write: `addr`, `val=0..255`. VIP writes use the normal bus, including aliases and register effects. |

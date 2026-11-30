@@ -22,15 +22,17 @@ If not validated → ALL reasoning is INVALID.
 
 # RULE 0a — DISPATCH MISS CHECK (every run, before any debugging)
 
-Before anything else, read `dispatch_misses.log` next to the
-executable.
+Before anything else, read the exit report's
+`vb-runtime: interpreter fallback runs=... instructions=...` line and its
+`miss 0x...` entries (also `execution_stats` / `fallback_coverage` over TCP).
 
-- If non-empty: add all listed functions to the game's TOML under
-  `[functions]`, regenerate, rebuild, re-run.
-- Repeat until `dispatch_misses.log` is empty.
-
-A game with dispatch misses is FUNDAMENTALLY BROKEN. Do not debug
-anything else until resolved.
+- Misses do not stop the game: each runs on the counted V810 interpreter
+  until a routed PC is reached again.
+- ROM miss entries are coverage leads: add them to the game's TOML under
+  `[functions]`, regenerate, rebuild, re-run until only intended entries
+  (RAM-resident code, mod-patched code) remain.
+- A miss the interpreter cannot fetch (reserved 0x03 or cartridge-expansion
+  0x04 regions) still stops loudly with its address.
 
 ---
 

@@ -1,4 +1,5 @@
 #include "rom_patch.h"
+#include "native_guard.h"
 #include <string.h>
 
 static uint8_t* s_rom;
@@ -27,8 +28,13 @@ static int apply(uint8_t* rom, uint32_t size, const VbRomDataPatch* p,
         if (memcmp(current, p[i].source, p[i].size) &&
             memcmp(current, p[i].target, p[i].size)) return 0;
     }
-    for (unsigned i = 0; i < count; ++i)
+    for (unsigned i = 0; i < count; ++i) {
         memcpy(rom + p[i].offset, enabled ? p[i].target : p[i].source, p[i].size);
+        /* Generated code matches the original (source) bytes. Spans may cover
+         * instructions: code changed by the target runs on the interpreter. */
+        if (enabled && memcmp(p[i].source, p[i].target, p[i].size))
+            vb_native_code_written(p[i].offset, p[i].size, size);
+    }
     return 1;
 }
 

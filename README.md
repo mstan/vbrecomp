@@ -7,8 +7,10 @@ oracle harness.
 
 V810 cartridge ROM → C → native executable.
 
-Generated code is the default execution path. A V810 interpreter handles
-uncompiled ROM entry points and RAM code, then resumes native dispatch.
+Generated code is the default execution path. In every build, player builds
+included, a counted V810 interpreter fallback handles uncompiled ROM entry
+points, RAM code and mod-patched code, then resumes native dispatch; the exit
+report lists each miss entry as a coverage lead.
 Independent cosimulation, deterministic TCP control, trace comparison and
 save persistence are described in [development parity](docs/PARITY.md).
 
