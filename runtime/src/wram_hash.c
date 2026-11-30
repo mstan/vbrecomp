@@ -7,11 +7,15 @@
 
 static vb_wramhash_rec s_ring[VB_WRAM_HASH_RING];
 static uint64_t        s_total;
+static uint64_t        s_computed;   /* fingerprints taken this process */
+static int             s_reader;
 
 void vb_wram_hash_reset(void) {
     s_total = 0;
 }
-int vb_wram_hash_recording(void) { return s_total < VB_WRAM_HASH_RING; }
+void vb_wram_hash_set_reader(int active) { s_reader = active != 0; }
+int vb_wram_hash_recording(void) { return s_reader && s_total < VB_WRAM_HASH_RING; }
+uint64_t vb_wram_hash_computed(void) { return s_computed; }
 
 void vb_wram_hash_record(const uint32_t fnv[VB_WRAMHASH_REGIONS]) {
     if (s_total >= VB_WRAM_HASH_RING) return;   /* first-N: frozen when full */
@@ -19,6 +23,7 @@ void vb_wram_hash_record(const uint32_t fnv[VB_WRAMHASH_REGIONS]) {
     e->seq = s_total;
     memcpy(e->fnv, fnv, sizeof(e->fnv));
     s_total++;
+    s_computed++;
 }
 
 uint64_t vb_wram_hash_head(void) { return s_total; }

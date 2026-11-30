@@ -86,9 +86,11 @@ int vb_debug_server_start(int port,CPUState* cpu) {
     s_server=diag_server_create((uint16_t)port);
     if(!s_server)return -1;
     if(!diag_server_raw_handler(s_server,receive_line,NULL)){diag_server_destroy(s_server);s_server=NULL;return -2;}
+    /* This server is the WRAM fingerprint ring's reader; record from here on. */
+    vb_wram_hash_set_reader(1);
     return 0;
 }
-void vb_debug_server_stop(void) {diag_server_destroy(s_server);s_server=NULL;}
+void vb_debug_server_stop(void) {vb_wram_hash_set_reader(0);diag_server_destroy(s_server);s_server=NULL;}
 /* ---- Command parsing ---- */
 /* The protocol is line-based. A request is one of:
  *   - bare command:   "ping\n"
