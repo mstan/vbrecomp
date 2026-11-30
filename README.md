@@ -7,10 +7,10 @@ oracle harness.
 
 V810 cartridge ROM → C → native executable.
 
-Generated code is the only execution path: the runtime runs native-only
-(`--execution` accepts only `native`), and a guest PC with no generated code
-stops the run with `native-only dispatch miss`. The V810 interpreter source
-remains in the tree and its unit tests still run, but no runtime mode selects it.
+Generated code is the default execution path. In every build, player builds
+included, a counted V810 interpreter fallback handles uncompiled ROM entry
+points, RAM code and mod-patched code, then resumes native dispatch; the exit
+report lists each miss entry as a coverage lead.
 Independent cosimulation, deterministic TCP control, trace comparison and
 save persistence are described in [development parity](docs/PARITY.md).
 
@@ -87,9 +87,10 @@ and build type Debug on single-config generators. The production build passes
 `-Production` and otherwise passes `ON` for both.
 
 The commands above produce a generic `vb-runtime` linked against `no_game_linked.c`.
-It serves the TCP server for runtime development but cannot execute a cartridge:
-with no generated code linked, the first dispatch is a native-only miss. Game
-hosts link generated dispatch and execute natively.
+Pass `--rom <cartridge>` to execute entirely through the counted interpreter
+fallback (no generated code is linked); the TCP server supports runtime
+development without generated game code. Game hosts link generated dispatch and
+use the same fallback for any miss.
 The generic host requires an explicit, unique `--save PATH` for each cartridge
 to load or persist native SRAM. It leaves existing default save files untouched.
 Named game hosts retain automatic per-game native saves.

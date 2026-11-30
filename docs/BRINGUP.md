@@ -37,8 +37,8 @@ python tools/_ping.py --port 4390
 ```
 
 Without `-DVBRECOMP_GAME=<module>`, `vb-runtime` is the generic host: it links
-no generated code, so it serves TCP but cannot run a cartridge (execution is
-native-only and the first dispatch stops with `native-only dispatch miss`).
+no generated code, so `--rom <cartridge>` runs entirely on the counted
+interpreter fallback, with TCP control.
 Pass `-DVBRECOMP_GAME=<module>` after generating `generated/<module>_full.c`,
 `_dispatch.c`, and `.h` to run recompiled code.
 

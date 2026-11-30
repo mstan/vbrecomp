@@ -62,5 +62,30 @@ int main(void) {
         vb_execution=initial;vb_dispatch_call_native(&b,pc|1u,lp,0);sb=vb_execution;
         assert(!memcmp(&a,&b,sizeof(a)));assert(!memcmp(&sa,&sb,sizeof(sa)));
     }
+    /* In-memory code writes withdraw overlapping generated functions: their
+     * routes become misses (fallback) for ordinary and known-entry dispatch. */
+    assert(vb_native_function_count()==count && !vb_native_withdrawn_functions());
+    const unsigned before=vb_native_withdrawn_functions();
+    const unsigned added=vb_native_withdraw_rom(0,1,0x00ffffffu);
+    assert(added>=2 && vb_native_withdrawn_functions()==before+added);
+    assert(!vb_native_withdraw_rom(0,1,0x00ffffffu)); /* idempotent */
+    assert(!vb_native_lookup(0x07000000u) && !vb_native_lookup(0x87000000u));
+    unsigned withdrawn_routes=0;
+    for(unsigned i=0;i<count;++i) {
+        const uint32_t pc=vb_routes[i].pc;
+        const int rom=((pc>>24)&7u)==7u;
+        if(!vb_native_lookup(pc)) { assert(rom);++withdrawn_routes; }
+        else assert(vb_native_lookup(pc)==reference_lookup(pc));
+    }
+    assert(withdrawn_routes>=2);
+    {
+        CPUState a={0},b;VbExecutionStats initial={0},sa,sb;
+        a.step_budget=4;a.cycle_deadline=100;b=a;action=0;
+        vb_execution=initial;redirect_count=0;vb_dispatch_call(&a,0x07000000u,0x12345679u);sa=vb_execution;
+        vb_execution=initial;redirect_count=0;
+        vb_dispatch_call_native(&b,0x07000000u,0x12345679u,reference_lookup(0x07000000u));sb=vb_execution;
+        assert(!memcmp(&a,&b,sizeof(a)) && !memcmp(&sa,&sb,sizeof(sa)));
+        assert(sb.fallback==1 && !sb.native_entries);
+    }
     return 0;
 }

@@ -2,7 +2,8 @@
 
 Mods are ZIP archives with the `.vbmod` extension. The runtime reads the original
 ROM, verifies its exact SHA-256, and activates selected host-side plugins. It never
-patches or rewrites the ROM file or generated C. Native plugin implementations
+rewrites the ROM file or generated C; guarded writes to the loaded cartridge image
+and guest RAM are first-class. Native plugin implementations
 are linked by the game's developer; an installed archive cannot load a DLL or
 introduce executable guest code.
 
@@ -158,21 +159,23 @@ Use the game's own module to interpret world identities and game state; generic
 VIP rasterization must remain game-independent. The raw VIP renderer remains
 available for oracle comparisons.
 
-## Guarded cartridge data
+## Guarded cartridge writes
 
 Trusted game plugins can select a `VbRomDataPatch` plan with
 `vb_rom_patch_select` from `rom_patch.h`. Register such plugins with the
 exclusive resource `rom.assets`. Descriptors and source/target buffers must
 outlive selection; static generated tables work well. The source bytes come
-from the verified original cartridge, and targets must be data assets only.
-The game build must reject overlap with any generated instruction bytes.
+from the verified original cartridge. Targets may be data or instructions:
+every generated function whose bytes an enabled plan changes is withdrawn, and
+the patched code runs on the counted interpreter fallback (as do transactional
+`cartridge` patches). The exit report's `withdrawn_functions` counts them.
 
 Before cartridge loading, selection is pending. The host attaches the in-memory
 cartridge only after the original file and loaded CRC pass their identity checks,
 before the first guest instruction. On later activation, a plan applies immediately
 on the runtime thread. Every span must match its exact source or target before
 any writes occur. Bounds, overlap, and guard failures reject the whole operation.
-No ROM file is modified, and generated code never changes.
+No ROM file is modified; generated code never changes, it is withdrawn instead.
 
 Register a reset callback that selects the same plan with `enabled=0` to restore
 the original bytes. Disable the previous plan before replacing it. There is one

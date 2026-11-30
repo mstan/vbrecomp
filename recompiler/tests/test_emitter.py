@@ -138,6 +138,49 @@ class TestEmitFunctionShape(unittest.TestCase):
         self.assertIn(f"void {_fn_symbol(0x07000020)}(CPUState* cpu);", header)
 
 
+class TestFallbackQualification(unittest.TestCase):
+    def _image(self):
+        rom = _make_rom()
+        rom[0x20:0x24] = _enc_fmt_iv(0x2B, 0x40)   # JAL 0x07000060
+        rom[0x24:0x26] = _enc_fmt_ii(0x1A, 0, 0)   # HALT
+        rom[0x60:0x62] = _enc_fmt_i(0x00, 2, 1)
+        rom[0x62:0x64] = _enc_fmt_i(0x06, 0, 31)
+        _install_trampoline(rom, 0x07000020)
+        return RomImage.from_bytes(bytes(rom))
+
+    def test_omitted_function_becomes_a_dispatch_miss(self):
+        result = recompile_rom(self._image(), module_name="omit", omit_functions=[0x07000060])
+        full = result.files["generated/omit_full.c"]
+        dispatch = result.files["generated/omit_dispatch.c"]
+        self.assertNotIn("void " + _fn_symbol(0x07000060) + "(", full)
+        self.assertNotIn(_fn_symbol(0x07000060), dispatch)
+        # Calls to it use routed dispatch (lookup miss -> fallback), never a symbol.
+        self.assertIn("vb_dispatch_call(cpu, 0x07000060u, 0x07000024u);", full)
+        self.assertNotIn("vb_dispatch_call_native(cpu, 0x07000060u", full)
+        self.assertEqual(result.function_count,
+                         recompile_rom(self._image(), module_name="omit").function_count - 1)
+
+    def test_unknown_omission_and_bad_stride_are_rejected(self):
+        with self.assertRaises(ValueError):
+            recompile_rom(self._image(), omit_functions=[0x07000062])
+        with self.assertRaises(ValueError):
+            recompile_rom(self._image(), omit_every=1)
+
+    def test_omit_every_drops_stride_members(self):
+        full = recompile_rom(self._image(), module_name="s")
+        strided = recompile_rom(self._image(), module_name="s", omit_every=2)
+        self.assertEqual(strided.function_count, full.function_count - full.function_count // 2)
+
+    def test_dispatch_carries_withdrawable_function_spans(self):
+        dispatch = recompile_rom(self._image(), module_name="spans").files["generated/spans_dispatch.c"]
+        self.assertIn('#include "native_guard.h"', dispatch)
+        self.assertIn("{0x07000020u, 0x07000025u},", dispatch)
+        self.assertIn("{0x07000060u, 0x07000063u},", dispatch)
+        self.assertIn("unsigned vb_native_withdraw_rom(uint32_t first, uint32_t last, uint32_t rom_mask)", dispatch)
+        self.assertIn("return vb_native_withdrawn_count && vb_native_withdrawn[vb_route_span[index]]", dispatch)
+        self.assertIn("if (native && vb_native_withdrawn_count) native = vb_native_lookup(target_pc);", dispatch)
+
+
 class TestTranslationUnits(unittest.TestCase):
     def test_split_preserves_all_bodies_calls_and_dispatch(self):
         rom = bytearray(b'\xff' * 0x4000)

@@ -7,7 +7,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-enum { VB_EXEC_HYBRID, VB_EXEC_NATIVE, VB_EXEC_INTERPRETER };
+/* HYBRID is the player contract: generated code where it exists, the counted
+ * interpreter fallback everywhere else. INTERPRETER is a diagnostic that
+ * fetches every instruction from the live bus. There is no native-only mode. */
+enum { VB_EXEC_HYBRID = 0, VB_EXEC_INTERPRETER = 2 };
 typedef struct {
     uint64_t interpreted, fallback, native_entries;
     uint32_t first_fallback_pc, last_fallback_pc;
@@ -23,6 +26,21 @@ extern VbExecutionStats vb_execution;
 enum { VB_FALLBACK_COVERAGE_CAPACITY = 4096 };
 int vb_fallback_coverage_get(unsigned slot, uint32_t* pc, uint64_t* hits);
 uint64_t vb_fallback_coverage_overflow(void);
+
+/* Dispatch misses. A run starts where generated code had no route (or was
+ * withdrawn after an in-memory code write) and continues on the interpreter
+ * until a routed PC is reached again. Each distinct run-entry PC is a coverage
+ * lead for the recompiler; the exit report prints them. Bounded, with explicit
+ * overflow. Kept outside VbExecutionStats so the frozen-reference differential
+ * tests still compare the original fields exactly. */
+typedef struct {
+    uint32_t pc, first_frame;
+    uint64_t runs, instructions;
+} VbFallbackMiss;
+enum { VB_FALLBACK_MISS_CAPACITY = 256 };
+uint64_t vb_fallback_runs(void);
+int vb_fallback_miss_get(unsigned slot, VbFallbackMiss* out);
+uint64_t vb_fallback_miss_overflow(void);
 
 /* Explicit game-owned simulation extension. Disabled consumers compile the
  * original branch expression directly; no host/CPU-specific implementation. */

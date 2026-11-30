@@ -110,6 +110,38 @@ int vb_fallback_coverage_get(unsigned slot,uint32_t* pc,uint64_t* hits) {
 }
 uint64_t vb_fallback_coverage_overflow(void) { return fallback_coverage_overflow; }
 
+static VbFallbackMiss fallback_misses[VB_FALLBACK_MISS_CAPACITY];
+static VbFallbackMiss* fallback_open_row;
+static uint64_t fallback_run_count, fallback_miss_overflow_count, fallback_native_mark;
+static uint32_t fallback_next_pc;
+static int fallback_run_open;
+/* Count one retired fallback instruction (c->pc is already its successor).
+ * Generated-code activity since the previous fallback instruction, or control
+ * arriving from elsewhere (interrupt delivery, state load, debugger PC write),
+ * closes the open run; this instruction then starts a new one at its PC. */
+static void note_fallback_instruction(const CPUState* c, uint32_t pc) {
+    const uint64_t mark=vb_execution.native_entries+vb_execution.native_instructions;
+    if(!fallback_run_open || mark!=fallback_native_mark || pc!=fallback_next_pc) {
+        ++fallback_run_count;fallback_run_open=1;fallback_open_row=0;
+        unsigned slot=((pc>>1)*2654435761u)&(VB_FALLBACK_MISS_CAPACITY-1);
+        for(unsigned n=0;n<VB_FALLBACK_MISS_CAPACITY;++n,slot=(slot+1)&(VB_FALLBACK_MISS_CAPACITY-1)) {
+            VbFallbackMiss* row=fallback_misses+slot;
+            if(!row->runs) { row->pc=pc;row->first_frame=c->frame;fallback_open_row=row;break; }
+            if(row->pc==pc) { fallback_open_row=row;break; }
+        }
+        if(fallback_open_row) ++fallback_open_row->runs;
+        else ++fallback_miss_overflow_count;
+    }
+    if(fallback_open_row) ++fallback_open_row->instructions;
+    fallback_native_mark=mark;fallback_next_pc=c->pc;
+}
+uint64_t vb_fallback_runs(void) { return fallback_run_count; }
+int vb_fallback_miss_get(unsigned slot, VbFallbackMiss* out) {
+    if(slot>=VB_FALLBACK_MISS_CAPACITY || !fallback_misses[slot].runs) return 0;
+    *out=fallback_misses[slot];return 1;
+}
+uint64_t vb_fallback_miss_overflow(void) { return fallback_miss_overflow_count; }
+
 
 int vb_execution_debug_check(CPUState* c) {
     int stop=vb_execution.stepping && !vb_execution.step_remaining;
@@ -285,8 +317,6 @@ void vb_interpreter_run_generic(CPUState* c, uint64_t return_pc) {
         if(vb_execution.mode==VB_EXEC_INTERPRETER) {
             --c->step_budget;interpreter_step(c);
         } else {
-            if(vb_execution.mode==VB_EXEC_NATIVE)
-                vb_stub_abort("native-only dispatch miss",c->pc,c->pc);
             uint32_t pc=c->pc;
             uint64_t before=vb_execution.interpreted;
             interpreter_step(c);
@@ -295,15 +325,21 @@ void vb_interpreter_run_generic(CPUState* c, uint64_t return_pc) {
             if(before==vb_execution.interpreted)continue;
             if(!vb_execution.fallback)vb_execution.first_fallback_pc=pc;
             vb_execution.last_fallback_pc=pc;
-            ++vb_execution.fallback;record_fallback_pc(pc);--c->step_budget;
+            ++vb_execution.fallback;record_fallback_pc(pc);note_fallback_instruction(c,pc);--c->step_budget;
         }
     }
 }
 #undef VB_INTERPRETER_INLINE
 #endif
+/* Every dispatch miss lands here (generated dispatch loop and routing-switch
+ * defaults): RAM-resident code, code the recompiler did not cover and
+ * generated functions withdrawn after an in-memory code write. One guest
+ * instruction runs on the live bus with the same cycle/budget accounting as
+ * generated code; the dispatcher resumes generated code at the next routed PC.
+ * There is no mode that turns this off. A miss the interpreter cannot execute
+ * (an instruction fetch from the reserved or cartridge-expansion regions) stops
+ * loudly in the bus with the fetch address. */
 void vb_interpreter_fallback(CPUState* c) {
-    if (vb_execution.mode==VB_EXEC_NATIVE)
-        vb_stub_abort("native-only dispatch miss",c->pc,c->pc);
     if (!c->step_budget || c->cycles>=c->cycle_deadline) { c->yielded=1; return; }
     uint32_t pc=c->pc;
     uint64_t before=vb_execution.interpreted;
@@ -315,5 +351,6 @@ void vb_interpreter_fallback(CPUState* c) {
     vb_execution.last_fallback_pc=pc;
     ++vb_execution.fallback;
     record_fallback_pc(pc);
+    note_fallback_instruction(c,pc);
     --c->step_budget;
 }

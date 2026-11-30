@@ -63,6 +63,7 @@ static double process_cpu_seconds() {
 static int can_pause_session(){return !vb_netplay_enabled() && vb_game_host_can_pause();}
 #include "vb_sha256.h"
 #include "rom_patch.h"
+#include "native_guard.h"
 #include "stub_abort.h"
 #include "ring_frame.h"
 #include "timer.h"
@@ -119,7 +120,8 @@ static void print_help(const char* argv0) {
         "  --rewind-frames N  Keep 2..512 local snapshots; F8 opens rewind.\n"
         "  --rewind-interval N  Frames per snapshot (1..60; CLI depth defaults 1).\n"
         "  --paused         Start paused (requires debug tools).\n"
-        "  --execution MODE native (default).\n"
+        "  --execution MODE hybrid (default: generated code, counted interpreter\n"
+        "                   fallback on any dispatch miss) or interpreter (diagnostic).\n"
         "  --save PATH      Cartridge save (64KiB, saved on clean exit).\n"
         "  --no-save        Disable cartridge save loading/writing.\n"
         "  --launcher       Always open the game launcher.\n"
@@ -555,6 +557,32 @@ static void vb_sdl_audio_cb(void* /*ud*/, Uint8* stream, int len) {
 }
 #endif
 
+/* Exit report for the counted interpreter fallback. Each miss entry is the PC
+ * where generated code had no route (or a withdrawn one): a coverage lead. */
+static void print_fallback_report() {
+    std::vector<VbFallbackMiss> misses;
+    for(unsigned slot=0;slot<VB_FALLBACK_MISS_CAPACITY;++slot) {
+        VbFallbackMiss row;
+        if(vb_fallback_miss_get(slot,&row))misses.push_back(row);
+    }
+    std::sort(misses.begin(),misses.end(),[](const VbFallbackMiss& a,const VbFallbackMiss& b) {
+        return a.instructions!=b.instructions ? a.instructions>b.instructions : a.pc<b.pc;
+    });
+    std::printf("vb-runtime: interpreter fallback runs=%llu instructions=%llu miss_entries=%zu%s "
+                "withdrawn_functions=%u/%u\n",
+        (unsigned long long)vb_fallback_runs(),(unsigned long long)vb_execution.fallback,misses.size(),
+        vb_fallback_miss_overflow()?"+":"",vb_native_withdrawn_functions(),vb_native_function_count());
+    const size_t shown=misses.size()<64?misses.size():64;
+    for(size_t i=0;i<shown;++i)
+        std::printf("vb-runtime:   miss 0x%08X runs=%llu instructions=%llu first_frame=%u\n",misses[i].pc,
+            (unsigned long long)misses[i].runs,(unsigned long long)misses[i].instructions,misses[i].first_frame);
+    if(shown<misses.size())std::printf("vb-runtime:   ... %zu more miss entries\n",misses.size()-shown);
+    if(vb_fallback_miss_overflow())
+        std::printf("vb-runtime:   %llu runs started after the miss table filled\n",
+            (unsigned long long)vb_fallback_miss_overflow());
+    std::fflush(stdout);
+}
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     // Windows' narrow CRT argv can lose Unicode paths before filesystem code
@@ -575,7 +603,7 @@ int main(int argc, char** argv) {
     for(auto& value:utf8_args)utf8_argv.push_back(value.data());
     utf8_argv.push_back(nullptr);argc=wide_count;argv=utf8_argv.data();
 #endif
-    vb_execution.mode=VB_EXEC_NATIVE;
+    vb_execution.mode=VB_EXEC_HYBRID;
     int port = VB_DEFAULT_DEBUG_PORT;
     bool hidden_window=false;
     const char* rom_path = nullptr;
@@ -623,7 +651,13 @@ int main(int argc, char** argv) {
             rom_path = argv[++i];
         } else if (a == "--execution" && i + 1 < argc) {
             std::string mode=argv[++i];
-            if(mode=="native") vb_execution.mode=VB_EXEC_NATIVE;
+            if(mode=="hybrid") vb_execution.mode=VB_EXEC_HYBRID;
+            else if(mode=="interpreter") vb_execution.mode=VB_EXEC_INTERPRETER;
+            else if(mode=="native") {
+                std::puts("--execution native was removed: dispatch misses always run on the counted "
+                          "interpreter fallback (see the exit report).");
+                return 2;
+            }
             else { std::puts("Invalid --execution mode"); return 2; }
         } else if (a == "--gpu-pass-timing") {
             gpu_pass_timing=true;
@@ -1496,6 +1530,7 @@ int main(int argc, char** argv) {
 
     vb_capture_finish();
     vb_watchdog_stop();
+    print_fallback_report();
     if (benchmark_frames) {
         if(cpu.frame!=benchmark_frames || benchmark_seconds<=0) {
             std::fprintf(stderr,"Finite runtime stopped before completion: frame=%u target=%u seconds=%.9f\n",
@@ -1528,6 +1563,7 @@ int main(int argc, char** argv) {
         const int report_bytes=std::printf("VBRECOMP_BENCHMARK {\"frames\":%u,\"seconds\":%.9f,\"fps\":%.3f,"
             "\"process_cpu_seconds\":%.9f,\"cycles\":%llu,\"pc\":%u,\"wram_sha256\":\"%s\","
             "\"native_instructions\":%llu,\"interpreted_instructions\":%llu,\"fallback_instructions\":%llu,"
+            "\"fallback_runs\":%llu,\"withdrawn_functions\":%u,"
             "\"presents\":%llu,\"synthesized_audio_frames\":%llu,\"host_service_iterations\":%llu,\"host_service_cycles\":%u,"
             "\"snapshot_allocations\":%llu,\"snapshot_payload_bytes_copied\":%llu,"
             "\"history_preview_renders\":%llu,\"history_preview_pixels\":%llu,"
@@ -1552,6 +1588,7 @@ int main(int argc, char** argv) {
             cpu.frame,benchmark_seconds,cpu.frame/benchmark_seconds,benchmark_cpu_seconds,
             (unsigned long long)cpu.cycles,cpu.pc,hash,(unsigned long long)vb_execution.native_instructions,
             (unsigned long long)vb_execution.interpreted,(unsigned long long)vb_execution.fallback,
+            (unsigned long long)vb_fallback_runs(),vb_native_withdrawn_functions(),
             (unsigned long long)present_count,(unsigned long long)vb_vsu_total_frames(),
             (unsigned long long)host_service_iterations,(unsigned)VBRECOMP_HOST_SERVICE_CYCLES,
             (unsigned long long)(capture_costs.allocations-initial_capture_costs.allocations),

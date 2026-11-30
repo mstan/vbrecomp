@@ -1,6 +1,7 @@
 #include "mod_runtime.h"
 #include "memory.h"
 #include "debug_server.h"
+#include "native_guard.h"
 #include "recomp_mod.h"
 #include <cstring>
 #include <string>
@@ -27,7 +28,12 @@ int read(void*,const char* space,uint64_t at,uint8_t* out,size_t n) {
 int write(void*,const char* space,uint64_t at,const uint8_t* bytes,size_t n) {
  if(!range(space,at,n))return 0;
  // The disk input is never writable. This buffer is owned loaded cartridge data.
- if(!std::strcmp(space,"cartridge"))std::memcpy(const_cast<uint8_t*>(vb_rom_data())+at,bytes,n);
+ // Instruction bytes are writable too: touched generated functions are
+ // withdrawn and the patched code runs on the counted interpreter fallback.
+ if(!std::strcmp(space,"cartridge")) {
+  std::memcpy(const_cast<uint8_t*>(vb_rom_data())+at,bytes,n);
+  vb_native_code_written((uint32_t)at,(uint32_t)n,vb_rom_size());
+ }
  else for(size_t i=0;i<n;++i)vb_write8((uint32_t)(at+i),bytes[i]);
  return 1;
 }

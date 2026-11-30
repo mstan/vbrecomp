@@ -1,18 +1,44 @@
 #include "v810_interpreter.h"
 #include "interrupts.h"
 #include <assert.h>
+#include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
 static unsigned char ram[65536];
-static uint8_t read8(uint32_t a) { return ram[a&65535]; }
+/* Model the runtime bus: instruction fetches from the reserved (0x03) and
+ * cartridge-expansion (0x04) regions abort loudly with the address. */
+static volatile int model_unmapped;
+void vb_stub_abort(const char* why,uint32_t pc,uint32_t addr);
+static uint8_t read8(uint32_t a) {
+    const unsigned region=(a>>24)&7u;
+    if(model_unmapped && (region==3 || region==4)) vb_stub_abort("read from unmapped region",0,a);
+    return ram[a&65535];
+}
 static uint16_t read16(uint32_t a) { return read8(a)|((uint16_t)read8(a+1)<<8); }
 static uint32_t read32(uint32_t a) { return read16(a)|((uint32_t)read16(a+2)<<16); }
 static void write8(uint32_t a,uint8_t v) { ram[a&65535]=v; }
 static void write16(uint32_t a,uint16_t v) { write8(a,(uint8_t)v);write8(a+1,(uint8_t)(v>>8)); }
 static void write32(uint32_t a,uint32_t v) { write16(a,(uint16_t)v);write16(a+2,(uint16_t)(v>>16)); }
-void vb_stub_abort(const char* why,uint32_t pc,uint32_t addr) { (void)why;(void)pc;(void)addr;abort(); }
+/* MinGW's setjmp/longjmp unwinds through SEH and can corrupt an optimized
+ * caller; GCC/Clang's builtin pair restores the frame directly. */
+#if defined(__GNUC__)
+static void* expected_abort[5];
+#define EXPECT_ABORT_SETJMP() __builtin_setjmp(expected_abort)
+#define EXPECT_ABORT_LONGJMP() __builtin_longjmp(expected_abort,1)
+#else
+static jmp_buf expected_abort;
+#define EXPECT_ABORT_SETJMP() setjmp(expected_abort)
+#define EXPECT_ABORT_LONGJMP() longjmp(expected_abort,1)
+#endif
+static volatile int expecting_abort;
+static volatile uint32_t aborted_addr;
+void vb_stub_abort(const char* why,uint32_t pc,uint32_t addr) {
+    (void)why;(void)pc;
+    if(expecting_abort) { aborted_addr=addr;EXPECT_ABORT_LONGJMP(); }
+    abort();
+}
 void vb_stub_abort_simple(const char* why,uint32_t pc) { vb_stub_abort(why,pc,0); }
 void vb_fntrace_record(uint32_t pc,uint32_t lp) { (void)pc;(void)lp; }
 
@@ -112,7 +138,7 @@ int main(int argc,char** argv) {
             assert(c.halted && c.pc==0xdead0002);
         }
         puts("Native/RAM-interpreter return and instruction-yield bridge passed");
-        for(int mode=0;mode<=2;++mode) {
+        for(int mode=0;mode<=2;mode+=2) {
             const uint32_t values[]={0,1,2,3,0xffffffffu,0x10,0x20};
             for(unsigned i=0;i<sizeof(values)/sizeof(values[0]);++i) {
                 c=setup();FILE* f=fopen(argv[1],"rb");assert(f);assert(fread(ram,1,sizeof(ram),f)==sizeof(ram));fclose(f);
@@ -123,7 +149,7 @@ int main(int argc,char** argv) {
                 if(mode!=2)assert(vb_execution.native_instructions && !vb_execution.fallback);
             }
         }
-        puts("CHCW enable latch/readback: native, hybrid and interpreter passed");
+        puts("CHCW enable latch/readback: hybrid and interpreter passed");
         for(int enabled=0;enabled<2;++enabled) for(int mode=0;mode<=2;mode+=2) {
             c=setup();FILE* f=fopen(argv[1],"rb");assert(f);assert(fread(ram,1,sizeof(ram),f)==sizeof(ram));fclose(f);
             vb_branch_rules_reset();
@@ -197,5 +223,39 @@ int main(int argc,char** argv) {
     uint32_t ignored_pc;uint64_t ignored_hits;
     assert(!vb_fallback_coverage_get(VB_FALLBACK_COVERAGE_CAPACITY,&ignored_pc,&ignored_hits));
     puts("Bounded fallback PC coverage and overflow passed");
+    /* Dispatch-miss runs: consecutive fallback instructions form one run; any
+     * generated-code activity in between starts the next run at its entry. */
+    {
+        const uint64_t runs_before=vb_fallback_runs();
+        c=setup();memset(&vb_execution,0,sizeof(vb_execution));
+        c.pc=0x07000400;c.frame=77;            /* three MOV r0,r0 then HALT */
+        write16(0x406,(0x1a<<10));
+        for(int n=0;n<3;++n) vb_interpreter_fallback(&c);
+        assert(c.pc==0x07000406 && vb_fallback_runs()==runs_before+1);
+        ++vb_execution.native_instructions;    /* generated code ran */
+        c.pc=0x07000400;c.frame=90;
+        vb_interpreter_fallback(&c);
+        assert(vb_fallback_runs()==runs_before+2);
+        VbFallbackMiss row;int found=0;
+        for(unsigned n=0;n<VB_FALLBACK_MISS_CAPACITY;++n)
+            if(vb_fallback_miss_get(n,&row) && row.pc==0x07000400) { found=1;break; }
+        assert(found && row.runs==2 && row.instructions==4 && row.first_frame==77);
+        assert(vb_execution.fallback==4 && vb_execution.first_fallback_pc==0x07000400);
+        /* RAM-resident code takes the same path. */
+        c.pc=0x05000400;vb_interpreter_fallback(&c);
+        assert(vb_execution.fallback==5 && c.pc==0x05000402);
+        /* A miss the interpreter cannot fetch stops loudly with its address. */
+        static const uint32_t unmapped[]={0x03000000,0x04000100};
+        model_unmapped=1;
+        for(unsigned n=0;n<sizeof(unmapped)/sizeof(unmapped[0]);++n) {
+            c.pc=unmapped[n];c.step_budget=10;
+            expecting_abort=1;aborted_addr=0;
+            if(!EXPECT_ABORT_SETJMP()) { vb_interpreter_fallback(&c);abort(); }
+            expecting_abort=0;assert(aborted_addr==unmapped[n]);
+        }
+        model_unmapped=0;
+        assert(vb_execution.fallback==5);
+    }
+    puts("Dispatch-miss runs, entry report, RAM-resident code and loud unmapped-fetch stop passed");
     return 0;
 }

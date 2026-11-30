@@ -19,9 +19,11 @@ The default runtime combines generated native ROM code with a V810 interpreter
 fallback for uncompiled entry points and RAM code. This architecture was
 explicitly requested for the Zero Racers parity effort. Both paths share the
 live CPU and bus, preserve return addresses across yields, and expose execution
-counters. Native-only mode diagnoses coverage gaps; interpreter-only mode is a
-separate validation path. Fix discovery and emitter bugs when found; fallback
-must execute guest instructions, never synthesize a game's result.
+counters. Every build, player builds included, runs dispatch misses on the
+counted fallback and prints the miss entries at exit as coverage leads; there is
+no native-only mode. Interpreter-only mode is a separate validation path. Fix
+discovery and emitter bugs when found; fallback must execute guest
+instructions, never synthesize a game's result.
 
 There is **no HLE layer**. No `bios.c` synthesising what a routine
 "would have produced". No C reimplementations of game functions. The

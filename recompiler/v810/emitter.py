@@ -938,15 +938,56 @@ def emit_dispatch_c(fns: List[FunctionRange], module_name: str,
     parts.append(" * written into guest registers. */")
     parts.append("#define VB_TOP_LEVEL_LP UINT64_MAX")
     routes = {}
-    for fn in sorted(fns, key=lambda f: f.start_pc):
+    ordered = sorted(fns, key=lambda f: f.start_pc)
+    span_of = {}
+    for index, fn in enumerate(ordered):
+        span_of.setdefault(fn.start_pc, index)
         pcs = _collect_leaders(rom, fn) if rom is not None else {fn.start_pc}
         for pc in pcs:
             routes[pc] = fn.start_pc
+    parts.append('#include "native_guard.h"')
     parts.append("typedef void (*VbNativeFn)(CPUState*);")
     parts.append("static const struct { uint32_t pc; VbNativeFn fn; } vb_routes[] = {")
     for pc, entry in sorted(routes.items()):
         parts.append(f"    {{0x{pc:08X}u, {_fn_symbol(entry)}}},")
     parts.append("};")
+    # In-memory code writes (mod cartridge patches) withdraw every generated
+    # function whose guest bytes they touch; withdrawn routes become dispatch
+    # misses and run on the counted interpreter fallback. Span bounds are
+    # inclusive so the last guest address never overflows 32 bits.
+    span_type = "uint16_t" if len(ordered) <= 0xFFFF else "uint32_t"
+    parts.append("static const struct { uint32_t first, last; } vb_native_spans[] = {")
+    for fn in ordered:
+        last = (max(fn.end_pc, fn.start_pc + 2) - 1) & 0xFFFFFFFF
+        parts.append(f"    {{0x{fn.start_pc & 0xFFFFFFFF:08X}u, 0x{last:08X}u}},")
+    parts.append("};")
+    parts.append(f"static const {span_type} vb_route_span[] = {{")
+    route_spans = [str(span_of[entry]) for _, entry in sorted(routes.items())]
+    for offset in range(0, len(route_spans), 16):
+        parts.append("    " + ",".join(route_spans[offset:offset + 16]) + ",")
+    parts.append("};")
+    parts.append(f"static uint8_t vb_native_withdrawn[{max(1, len(ordered))}];")
+    parts.append("static unsigned vb_native_withdrawn_count;")
+    parts.append("static VbNativeFn vb_native_route(unsigned index) {")
+    parts.append("    return vb_native_withdrawn_count && vb_native_withdrawn[vb_route_span[index]]")
+    parts.append("        ? 0 : vb_routes[index].fn;")
+    parts.append("}")
+    parts.append("unsigned vb_native_function_count(void) "
+                 "{ return (unsigned)(sizeof(vb_native_spans)/sizeof(vb_native_spans[0])); }")
+    parts.append("unsigned vb_native_withdrawn_functions(void) { return vb_native_withdrawn_count; }")
+    parts.append("unsigned vb_native_withdraw_rom(uint32_t first, uint32_t last, uint32_t rom_mask) {")
+    parts.append("    unsigned added = 0;")
+    parts.append("    for (unsigned i = 0; i < sizeof(vb_native_spans)/sizeof(vb_native_spans[0]); ++i) {")
+    parts.append("        const uint32_t start = vb_native_spans[i].first, end = vb_native_spans[i].last;")
+    parts.append("        if (((start >> 24) & 7u) != 7u || vb_native_withdrawn[i]) continue;")
+    parts.append("        const uint32_t s = start & rom_mask, e = end & rom_mask;")
+    parts.append("        /* A span crossing a mirror boundary is withdrawn conservatively. */")
+    parts.append("        if (end - start > rom_mask || s > e || (s <= last && first <= e)) {")
+    parts.append("            vb_native_withdrawn[i] = 1; ++vb_native_withdrawn_count; ++added;")
+    parts.append("        }")
+    parts.append("    }")
+    parts.append("    return added;")
+    parts.append("}")
     slots, shift = _native_route_hash(sorted(routes))
     parts.append("#if VB_NATIVE_DISPATCH")
     parts.append("/* Exact full-PC index into vb_routes. No runtime allocation or mutation. */")
@@ -961,13 +1002,13 @@ def emit_dispatch_c(fns: List[FunctionRange], module_name: str,
     parts.append("    for (;;) {")
     parts.append("        unsigned index = vb_route_hash[slot];")
     parts.append("        if (!index) return 0;")
-    parts.append("        if (vb_routes[index-1].pc == pc) return vb_routes[index-1].fn;")
+    parts.append("        if (vb_routes[index-1].pc == pc) return vb_native_route(index-1);")
     parts.append(f"        slot = (slot + 1) & {len(slots)-1}u;")
     parts.append("    }")
     parts.append("#else")
     parts.append("    unsigned lo=0, hi=sizeof(vb_routes)/sizeof(vb_routes[0]);")
     parts.append("    while (lo < hi) { unsigned mid=lo+(hi-lo)/2; if(vb_routes[mid].pc < pc) lo=mid+1; else hi=mid; }")
-    parts.append("    return lo < sizeof(vb_routes)/sizeof(vb_routes[0]) && vb_routes[lo].pc == pc ? vb_routes[lo].fn : 0;")
+    parts.append("    return lo < sizeof(vb_routes)/sizeof(vb_routes[0]) && vb_routes[lo].pc == pc ? vb_native_route(lo) : 0;")
     parts.append("#endif")
     parts.append("}")
     parts.append("static void vb_dispatch_loop(CPUState* cpu, uint64_t saved_lp) {")
@@ -1008,7 +1049,9 @@ def emit_dispatch_c(fns: List[FunctionRange], module_name: str,
     parts.append("                             uint32_t lp, VbNativeFn native) {")
     parts.append("    cpu->gpr[31] = lp; cpu->pc = target_pc;")
     parts.append("    /* Only a proven generated function entry may supply native. Preserve")
-    parts.append("     * interpreter mode, halted/yielded gates and target==lp no-op calls. */")
+    parts.append("     * interpreter mode, halted/yielded gates and target==lp no-op calls.")
+    parts.append("     * A withdrawn target is re-resolved so it takes the fallback path. */")
+    parts.append("    if (native && vb_native_withdrawn_count) native = vb_native_lookup(target_pc);")
     parts.append("    if (cpu->pc != lp && !cpu->halted && !cpu->yielded &&")
     parts.append("        vb_execution.mode != VB_EXEC_INTERPRETER && native) {")
     parts.append("        ++vb_execution.native_entries; native(cpu);")
@@ -1056,7 +1099,9 @@ def emit_header(fns: List[FunctionRange], module_name: str) -> str:
 def recompile_rom(rom: RomImage, *, module_name: str = "cart",
                   function_limit: Optional[int] = None,
                   extra_seeds: Optional[Iterable[int]] = None,
-                  unit_instruction_limit: Optional[int] = None) -> CodegenResult:
+                  unit_instruction_limit: Optional[int] = None,
+                  omit_functions: Optional[Iterable[int]] = None,
+                  omit_every: Optional[int] = None) -> CodegenResult:
     """Top-level driver: discover functions, recompile up to
     `function_limit` of them (BFS-from-entry order), produce the
     body sources, dispatch, header and source manifest.
@@ -1068,7 +1113,12 @@ def recompile_rom(rom: RomImage, *, module_name: str = "cart",
 
     `unit_instruction_limit` partitions whole functions into C sources;
     a single function may exceed the requested size. Missing native entries
-    use the selected execution mode's fallback or native-only stop behavior.
+    run on the counted interpreter fallback.
+
+    `omit_functions` leaves the discovered functions starting at these PCs
+    out of the output (fallback qualification builds); unknown PCs raise.
+    `omit_every` N additionally leaves out every Nth function in start-PC
+    order (indices N-1, 2N-1, ...).
     """
     if unit_instruction_limit is not None and unit_instruction_limit < 1:
         raise ValueError("unit_instruction_limit must be positive or None")
@@ -1080,6 +1130,19 @@ def recompile_rom(rom: RomImage, *, module_name: str = "cart",
         fns = fns_all[:function_limit]
     else:
         fns = fns_all
+    if omit_functions:
+        omit = {pc & 0xFFFFFFFF for pc in omit_functions}
+        unknown = omit - {fn.start_pc & 0xFFFFFFFF for fn in fns}
+        if unknown:
+            raise ValueError("omit_functions names no generated function: "
+                             + ", ".join(f"0x{pc:08X}" for pc in sorted(unknown)))
+        fns = [fn for fn in fns if (fn.start_pc & 0xFFFFFFFF) not in omit]
+    if omit_every is not None:
+        if omit_every < 2:
+            raise ValueError("omit_every must be at least 2")
+        dropped = {fn.start_pc for i, fn in enumerate(sorted(fns, key=lambda f: f.start_pc))
+                   if i % omit_every == omit_every - 1}
+        fns = [fn for fn in fns if fn.start_pc not in dropped]
 
     insn_count = 0
     units: List[List[FunctionRange]] = []

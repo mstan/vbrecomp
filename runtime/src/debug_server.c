@@ -16,6 +16,7 @@
 #include "game_host.h"
 #include "netplay.h"
 #include "v810_interpreter.h"
+#include "native_guard.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -1415,10 +1416,11 @@ static void dispatch_line(char* line) {
         }
     }
     else if (strcmp(cmd, "execution_stats") == 0) {
-        char result[384];
-        snprintf(result,sizeof(result),"{\"ok\":true,\"id\":%lld,\"mode\":%d,\"interpreted\":%llu,\"fallback\":%llu,\"native_entries\":%llu,\"first_fallback_pc\":%u,\"last_fallback_pc\":%u,\"native_instructions\":%llu,\"stopped\":%d}",
+        char result[512];
+        snprintf(result,sizeof(result),"{\"ok\":true,\"id\":%lld,\"mode\":%d,\"interpreted\":%llu,\"fallback\":%llu,\"fallback_runs\":%llu,\"withdrawn_functions\":%u,\"native_entries\":%llu,\"first_fallback_pc\":%u,\"last_fallback_pc\":%u,\"native_instructions\":%llu,\"stopped\":%d}",
                  id,vb_execution.mode,(unsigned long long)vb_execution.interpreted,
-                 (unsigned long long)vb_execution.fallback,(unsigned long long)vb_execution.native_entries,
+                 (unsigned long long)vb_execution.fallback,(unsigned long long)vb_fallback_runs(),vb_native_withdrawn_functions(),
+                 (unsigned long long)vb_execution.native_entries,
                  vb_execution.first_fallback_pc,vb_execution.last_fallback_pc,(unsigned long long)vb_execution.native_instructions,vb_execution.stopped);
         send_response(result);
     }
