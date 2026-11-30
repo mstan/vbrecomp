@@ -7,14 +7,15 @@ code, local saves, and capture artifacts stay outside version control.
 
 ## Execution
 
-`--execution hybrid` is the default. An exact guest-PC table selects generated
-code. A missing entry executes one V810 instruction through the live CPU and
-bus, then tries the native table again. This covers RAM code and static
-discovery gaps without inventing function boundaries or changing return
-registers. Every decoded native instruction is a legal resume/stop point.
+The runtime is native-only: `--execution native` is the default and the only
+accepted mode. An exact guest-PC table selects generated code; a missing entry
+stops the run with `native-only dispatch miss`. Every decoded native
+instruction is a legal resume/stop point.
 
-`--execution interpreter` fetches every instruction from the live bus.
-`--execution native` is a diagnostic that stops on missing generated code.
+The hybrid mode (one interpreted instruction per missing entry, then back to
+the native table) and the forced `--execution interpreter` mode described by the
+integration evidence below are no longer selectable; the interpreter source
+remains in the tree and its unit tests still run.
 `execution_stats` reports the selected mode, native/interpreted instruction
 counts, and first/last fallback PCs. Integer execution is implemented separately
 in the emitter and interpreter. Floating-point and bit-string helpers are
@@ -115,9 +116,10 @@ reconnection, clean quit, and save round-trips/rejection.
 
 The method follows the independent-state, first-divergence and injected-fault
 requirements in the sibling PSX `docs/internal/COSIM_ORACLE.md` and SNES
-`SNES_COSIM.md`. Virtual Boy fallback remains available in production as
-explicitly requested for this project. `VBRECOMP_DEBUG_TOOLS=OFF` removes the
-TCP/diagnostic frontend; `VBRECOMP_CPUHOOK=OFF` removes CPU trace recording.
+`SNES_COSIM.md`. Execution is native-only (see Execution above).
+`VBRECOMP_DEBUG_TOOLS` defaults to ON; the production build sets it OFF, which
+removes the TCP/diagnostic frontend and its rings. `VBRECOMP_CPUHOOK=OFF` (the
+default) removes CPU trace recording.
 
 ## Integration evidence
 
