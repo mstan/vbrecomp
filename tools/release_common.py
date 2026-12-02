@@ -153,6 +153,8 @@ def archive_stage(stage, archive, forbidden=('.vb', '.vboy', '.cfg', '.sav', '.s
                 raise SystemExit(f'Unexpected private/profile data in release: {source.name}')
             name = source.relative_to(stage).as_posix()
             entry = zipfile.ZipInfo(name, (2026, 9, 12, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = source.stat().st_mode << 16
             entry.compress_type = zipfile.ZIP_DEFLATED
             output.writestr(entry, source.read_bytes())
             inventory.append({'path': name, 'bytes': source.stat().st_size, 'sha256': sha(source)})

@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 from release_common import (archive_stage, dependency_notices, staging,
-                            validate_cache, validate_sources)
+                            git, validate_cache, validate_sources)
 
 ENGINE = Path(__file__).resolve().parents[1]
 
@@ -45,6 +45,17 @@ def main():
         subprocess.run(command, check=True)
     validate_cache((build / 'CMakeCache.txt').read_text(encoding='utf-8'))
     validate_sources(root, [('vbrecomp', ENGINE), ('recomp-ui', ui)])
+    # Detached recursive submodules are expected; their commits must still be
+    # on the remote default lineage. A clean side branch is not release source.
+    for tree in (root, ENGINE, ui):
+        remote = git(tree, 'ls-remote', '--symref', 'origin', 'HEAD')
+        default = next((line.split()[1] for line in remote.splitlines() if line.startswith('ref: ')), None)
+        if not default or not default.startswith('refs/heads/'):
+            raise SystemExit('Cannot determine release source default branch')
+        branch = default[len('refs/heads/'):]
+        git(tree, 'fetch', '--no-tags', 'origin', branch)
+        if subprocess.run(['git', '-C', str(tree), 'merge-base', '--is-ancestor', 'HEAD', 'FETCH_HEAD']).returncode:
+            raise SystemExit('Release source is not on its remote default branch: ' + tree.name)
     data = json.loads((root / 'game-build.json').read_text(encoding='utf-8'))
     executable = data.get('executable', root.name) + ('.exe' if os.name == 'nt' else '')
     runtime = build / 'vbrecomp/runtime'
