@@ -130,7 +130,7 @@ def main():
         elif platform.system() == 'Linux':
             image = output / (stem + '-linux-' + platform.machine() + '.AppImage')
             tools = make_appimage(payload, stage / 'AppDir', image, data,
-                                  build.parent / 'packaging-tools', ENGINE / 'assets/release-icon.svg')
+                                  build / 'packaging-tools', ENGINE / 'assets/release-icon.svg')
             record_payload(stage / 'AppDir', image, tools)
         else:
             copy_dll_closure(payload / executable, payload,
