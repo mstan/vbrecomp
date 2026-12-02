@@ -17,6 +17,9 @@ extern "C" {
  * native row is materialized or its replacement event completes. */
 extern uint32_t vb_vip_native_rows[2];
 int vb_viewport_draw_inputs(int slot,int block,VbVipDrawInputs* out);
+/* Restore rebinding does not depend on the current host display mode. */
+int vb_viewport_pending_inputs(int slot,int block,VbVipDrawInputs* out);
+int vb_viewport_capture_state_valid(void);
 /* Host-derived revision metadata, never guest/save-state content. Only the
  * canonical VIP DRAM/CHR pointers qualify; arbitrary capture inputs fall back. */
 #define VB_CAPTURE_REVISION_PAGES 40

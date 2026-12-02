@@ -7,14 +7,44 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import tomllib
 
 from release_common import (archive_stage, dependency_notices, staging,
-                            git, validate_cache, validate_sources)
+                            git, validate_cache, validate_sources,
+                            copy_dll_closure, verify_members)
+from package_platforms import make_appimage, make_macos_app, record_payload
 
 ENGINE = Path(__file__).resolve().parents[1]
+
+
+def stage_declared_mods(root, build, payload):
+    """A reused build may contain retired packages; only declared sources ship."""
+    packages = payload / 'mods/packages'
+    packages.mkdir(parents=True)
+    for manifest in sorted((root / 'mods').glob('*/manifest.toml')):
+        data = tomllib.loads(manifest.read_text(encoding='utf-8'))
+        package, version = data['id'], data['version']
+        if not all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', part)
+                   and part not in ('.', '..') for part in (package, version)):
+            raise SystemExit('Invalid package identity: ' + str(manifest))
+        archive = build / 'mod-packages' / f'{package}-{version}.vbmod'
+        expected = {}
+        for source in sorted(manifest.parent.rglob('*')):
+            if source.is_symlink():
+                raise SystemExit('A package source cannot be a symlink: ' + str(source))
+            if source.is_file():
+                expected[source.relative_to(manifest.parent).as_posix()] = source
+        verify_members(archive, expected)
+        shutil.copy2(archive, payload / archive.name)
+        destination = packages / package / version
+        for relative, source in expected.items():
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
 
 
 def main():
@@ -24,6 +54,7 @@ def main():
     p.add_argument('--build', type=Path)
     p.add_argument('--ui', type=Path)
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--version', help='Release version; defaults to title metadata or VERSION')
     p.add_argument('--skip-build', action='store_true')
     p.add_argument('--jobs', type=int, default=3)
     p.add_argument('--toolchain', type=Path)
@@ -43,7 +74,10 @@ def main():
         if args.arch:
             command += ['--arch', args.arch]
         subprocess.run(command, check=True)
-    validate_cache((build / 'CMakeCache.txt').read_text(encoding='utf-8'))
+    validate_cache((build / 'CMakeCache.txt').read_text(encoding='utf-8'),
+                   flags=[('VBRECOMP_UI', 'ON')],
+                   paths=[('CMAKE_HOME_DIRECTORY', root), ('VBRECOMP_ROOT', ENGINE),
+                          ('RECOMP_UI_ROOT', ui)])
     validate_sources(root, [('vbrecomp', ENGINE), ('recomp-ui', ui)])
     # Detached recursive submodules are expected; their commits must still be
     # on the remote default lineage. A clean side branch is not release source.
@@ -58,44 +92,50 @@ def main():
             raise SystemExit('Release source is not on its remote default branch: ' + tree.name)
     data = json.loads((root / 'game-build.json').read_text(encoding='utf-8'))
     executable = data.get('executable', root.name) + ('.exe' if os.name == 'nt' else '')
+    data = dict(data, executable=executable)
     runtime = build / 'vbrecomp/runtime'
     output = args.out.resolve()
-    version = (root / 'VERSION').read_text(encoding='utf-8').strip()
+    version = args.version or data.get('version')
+    if not version and (root / 'VERSION').is_file():
+        version = (root / 'VERSION').read_text(encoding='utf-8').strip()
+    if not version or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?', version):
+        p.error('Supply a release version with --version X.Y.Z')
     with staging(output, 'vb-package-') as stage:
-        for name in (executable, 'assets', 'mods'):
+        payload = stage / 'payload'
+        payload.mkdir()
+        for name in (executable, 'assets'):
             source = runtime / name
             if not source.exists():
                 raise SystemExit('Missing package input: ' + name)
             if source.is_dir():
-                shutil.copytree(source, stage / name)
+                shutil.copytree(source, payload / name)
             else:
-                shutil.copy2(source, stage / name)
-        for pattern in ('*.vbmod', '*.dll'):
-            for source in runtime.glob(pattern):
-                shutil.copy2(source, stage / source.name)
+                shutil.copy2(source, payload / name)
+        stage_declared_mods(root, build, payload)
+        dependency_notices(ENGINE, payload, ui=ui)
+        title_notices = [p for p in root.iterdir() if p.is_file() and
+                         p.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE'))]
+        if not title_notices:
+            raise SystemExit('Missing title license notice')
+        for notice in title_notices:
+            target = payload / 'licenses/title' / notice.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(notice, target)
+        stem = f'{root.name}-{version}'
         if platform.system() == 'Darwin':
-            # SDL and every non-system dylib travel with the executable.
-            subprocess.run(['dylibbundler', '-cd', '-b', '-x', str(stage / executable),
-                            '-d', str(stage / 'libs'), '-p', '@executable_path/libs'], check=True)
-            subprocess.run(['codesign', '--force', '--sign', '-', str(stage / executable)], check=True)
+            applications = stage / 'applications'
+            applications.mkdir()
+            make_macos_app(payload, applications / (data['title'] + '.app'), data, version)
+            archive_stage(applications, output / (stem + '-macos.zip'))
         elif platform.system() == 'Linux':
-            # Keep the executable portable within the supported Linux ABI;
-            # a launcher script sets library lookup without a machine path.
-            libraries = subprocess.check_output(['ldd', str(runtime / executable)], text=True)
-            import re
-            for name, source in re.findall(r'^\s*(\S+) => (/\S+)', libraries, re.MULTILINE):
-                if name.startswith(('libSDL2', 'libstdc++', 'libgcc_s')):
-                    target = stage / 'libs' / name
-                    target.parent.mkdir(exist_ok=True)
-                    shutil.copy2(source, target)
-            launch = stage / 'Play.sh'
-            launch.write_text('#!/bin/sh\ncd -- "$(dirname -- "$0")" || exit 1\n'
-                              'export LD_LIBRARY_PATH="$PWD/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n'
-                              f'exec "./{executable}" "$@"\n', encoding='utf-8')
-            launch.chmod(0o755)
-        dependency_notices(ENGINE, stage)
-        shutil.copy2(root / 'LICENSE.md', stage / 'licenses/title.txt')
-        archive_stage(stage, output / f'{root.name}-{version}-{platform.system().lower()}.zip')
+            image = output / (stem + '-linux-' + platform.machine() + '.AppImage')
+            tools = make_appimage(payload, stage / 'AppDir', image, data,
+                                  build.parent / 'packaging-tools', ENGINE / 'assets/release-icon.svg')
+            record_payload(stage / 'AppDir', image, tools)
+        else:
+            copy_dll_closure(payload / executable, payload,
+                             args.toolchain or Path('C:/msys64/mingw64/bin'), (runtime,))
+            archive_stage(payload, output / (stem + '-windows.zip'))
 
 
 if __name__ == '__main__':

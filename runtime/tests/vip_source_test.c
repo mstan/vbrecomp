@@ -373,7 +373,7 @@ static void raster_activation_tests(void) {
     vb_vip_raster_set_active(0);assert(!vb_vip_native_pending);assert(vb_vip_read8(64*3)==0x77);
     assert(!vb_viewport_raster_bank(0,0,&bank));
     vb_vip_raster_set_active(1);assert(vb_vip_raster_bitmap_rows(0)==0x0fffffffu);
-    vip_draw_block_now(0);vb_vip_state_loaded();assert(vb_vip_raster_bitmap_rows(0)==0x0fffffffu);assert(!vb_viewport_raster_bank(0,0,&bank));
+    vip_draw_block_now(0);vb_vip_state_loaded();assert(!(vb_vip_raster_bitmap_rows(0)&1));assert(vb_viewport_raster_bank(0,0,&bank));
     vb_vip_raster_set_active(0);
     /* Public tracked viewport/history captures survive local GPU toggles. */
     vb_viewport_track();vip_draw_block_now(0);assert(vb_viewport_raster_bank(0,0,&bank));uint16_t saved=bank.input.chars[8];

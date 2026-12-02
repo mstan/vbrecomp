@@ -1,7 +1,8 @@
-/* fntrace.h — always-on per-function-entry ring buffer.
+/* fntrace.h — always-on function-entry ring in development/debug builds.
  *
  * Every entry into a recompiled function body records (pc, lp, cycle)
- * into a fixed-size ring. Probes query the ring; nothing is ever
+ * into a fixed-size ring. PLAYER builds omit recording and ring storage.
+ * Probes query the ring; nothing is ever
  * "armed" — see ~/.claude/CLAUDE.md global ring-buffer rule.
  *
  * Capacity is 256K entries (~12 MB). At a few thousand calls per

@@ -49,7 +49,8 @@ def main():
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--color', type=Path)
     p.add_argument('--wide', type=Path)
-    p.add_argument('--color-feature', default='wario-land-color:color')
+    p.add_argument('--color-feature', help='Feature to enable from --color, as package:feature')
+    p.add_argument('--wide-feature', help='Feature to enable from --wide, as package:feature')
     p.add_argument('--game-argument', action='append', default=[], help='Additional identical game argument; use = for a leading dash')
     p.add_argument('--aspect', default='adaptive')
     p.add_argument('--window', default='522x448', help='Unscaled stereo 21:9 pixel grid, avoiding unrelated software-upscale cost')
@@ -64,6 +65,8 @@ def main():
     p.add_argument('--stackwalker', type=Path, help='Optional caller-stack profiler helper; never used for A/B timing')
     p.add_argument('--complete-deferred',type=Path,help='Original results.json stopped before B3; retain it and finish A6,A7,B3 in a new output directory')
     args = p.parse_args()
+    if bool(args.color)!=bool(args.color_feature):p.error('--color and --color-feature must be supplied together')
+    if bool(args.wide)!=bool(args.wide_feature):p.error('--wide and --wide-feature must be supplied together')
     if args.profile and args.profile_first:p.error('Choose profile-only or profile-first')
     if args.complete_deferred and (args.profile or args.profile_first or args.video_driver!='dummy'):
         p.error('Deferred completion is limited to uninstrumented dummy-video timing')
@@ -76,7 +79,7 @@ def main():
                   scope='Windows process CPU; stereo; SDL dummy video/audio; physical GPU/audio excluded',
                   features=dict(color=bool(args.color), widescreen=args.aspect if args.wide else 'off', window=args.window,
                                 rewind_depth=args.history, rewind_interval=6, debug_tools=False, cpuhook=False), frames=frames, runs=[])
-    report['features'].update(color_feature=args.color_feature if args.color else None,game_arguments=args.game_argument)
+    report['features'].update(color_feature=args.color_feature,wide_feature=args.wide_feature,game_arguments=args.game_argument)
     report['features']['video_driver']=args.video_driver
     if args.video_driver=='windows':report['scope']='Physical Windows presentation diagnostic; muted audio synthesis; ordinary background window; wall profiles include GPU waits'
     report.update(command=sys.argv,harness_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -174,11 +177,11 @@ def main():
                 command += args.game_argument
                 if args.history:
                     command += ['--rewind-frames', str(args.history), '--rewind-interval', '6']
-                for archive, feature in ((args.color, args.color_feature), (args.wide, 'wario-land-widescreen:widescreen')):
+                for archive, feature in ((args.color, args.color_feature), (args.wide, args.wide_feature)):
                     if archive:
                         command += ['--install-mod', str(archive.resolve()), '--enable-mod', feature]
                 if args.wide:
-                    command += ['--set-mod-option', 'wario-land-widescreen:widescreen:aspect=' + args.aspect]
+                    command += ['--set-mod-option', args.wide_feature + ':aspect=' + args.aspect]
                 if profiling:
                     command = [sys.executable, str(Path(__file__).with_name('profile_native_windows.py')),
                                '--out', str(directory / 'capture'),

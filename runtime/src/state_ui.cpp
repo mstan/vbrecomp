@@ -45,6 +45,8 @@ bool network_pending,network_saving;
 Thumb network_preview;
 uint64_t preview_renders,preview_pixels;
 std::vector<uint32_t> capture_pixels;
+VbStateUiPreview host_preview;
+void* host_preview_context;
 void record_preview_cost(size_t pixels) {++preview_renders;preview_pixels+=pixels;}
 
 FILE* open_file(const fs::path& path,const char* access) {
@@ -98,6 +100,16 @@ Thumb capture() {
         for(int y=0;y<h;++y)for(int x=0;x<w;++x)
             image[(y+(TH-h)/2)*TW+x+(TW-w)/2]=pixels[(y*game_height/h)*game_width+x*game_width/w]|0xff000000u;
         return image;
+    }
+    if(host_preview) {
+        capture_pixels.assign(384u*224u,0);
+        if(host_preview(host_preview_context,capture_pixels.data(),384,224)) {
+            record_preview_cost(capture_pixels.size());
+            Thumb image{};
+            for(int y=0;y<TH;++y)for(int x=0;x<TW;++x)
+                image[y*TW+x]=capture_pixels[(y*224/TH)*384+x*384/TW]|0xff000000u;
+            return image;
+        }
     }
     const int width=vb_renderer_present_width();
     Thumb image{};
@@ -189,7 +201,8 @@ void vb_state_ui_init(const char* path) {
     directory=base/"states"/content;
     if(vb_netplay_enabled())directory/="online";
 }
-void vb_state_ui_shutdown(void){history.clear();history_revision=UINT64_MAX;slots={};mode=slot=selected=result=0;status.clear();network_pending=false;std::vector<uint32_t>().swap(capture_pixels);}
+void vb_state_ui_bind_preview(VbStateUiPreview callback,void* context){host_preview=callback;host_preview_context=context;}
+void vb_state_ui_shutdown(void){history.clear();history_revision=UINT64_MAX;slots={};mode=slot=selected=result=0;status.clear();network_pending=false;host_preview=nullptr;host_preview_context=nullptr;std::vector<uint32_t>().swap(capture_pixels);}
 int vb_state_ui_mode(void){return mode;}
 int vb_state_ui_slot(void){return slot;}
 int vb_state_ui_result(void){return result;}

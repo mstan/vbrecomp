@@ -10,6 +10,48 @@ import sys
 ENGINE = Path(__file__).resolve().parents[1]
 
 
+def generated_path(root, relative):
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root) or path == root:
+        raise ValueError('Generator output must stay inside the generated directory')
+    return path
+
+
+def prepare_inputs(game_root, rom, output, data):
+    values = dict(game=str(game_root), rom=str(rom), generated=str(output),
+                  engine=str(ENGINE))
+    for index, generator in enumerate(data.get('generators', [])):
+        script = (game_root / generator['script']).resolve(strict=True)
+        if not script.is_relative_to(game_root):
+            raise ValueError('A title generator must belong to the title')
+        inputs = [script]
+        for name in generator.get('inputs', []):
+            source = (game_root / name).resolve(strict=True)
+            if not source.is_relative_to(game_root):
+                raise ValueError('Generator inputs must belong to the title')
+            inputs.append(source)
+        outputs = [generated_path(output, name) for name in generator['outputs']]
+        if not outputs:
+            raise ValueError('A title generator must declare its outputs')
+        arguments = [argument.format_map(values) for argument in generator.get('args', [])]
+        recipe = hashlib.sha256(rom.read_bytes())
+        recipe.update((output / 'recipe.sha256').read_bytes())
+        recipe.update(json.dumps(generator, sort_keys=True).encode())
+        for source in inputs:
+            recipe.update(source.relative_to(game_root).as_posix().encode())
+            recipe.update(source.read_bytes())
+        stamp = output / f'generator-{index}.sha256'
+        digest = recipe.hexdigest()
+        if (stamp.is_file() and stamp.read_text(encoding='utf-8') == digest
+                and all(path.is_file() for path in outputs)):
+            continue
+        subprocess.run([sys.executable, '-u', str(script), *arguments],
+                       cwd=game_root, check=True)
+        if not all(path.is_file() for path in outputs):
+            raise ValueError('Title generator did not produce its declared outputs')
+        stamp.write_text(digest, encoding='utf-8')
+
+
 def prepare(game_root, rom, output):
     data = json.loads((game_root / 'game-build.json').read_text(encoding='utf-8'))
     module = data['module']
@@ -29,11 +71,12 @@ def prepare(game_root, rom, output):
             and (output / (module + '_dispatch.c')).is_file()
             and (output / (module + '_sources.cmake')).is_file()):
         print('Cartridge code is current:', module)
-        return
-    subprocess.run([sys.executable, '-u', '-m', 'recompiler.cli.vbrecomp_codegen',
-                    '--rom', str(rom), '--module', module, '--out', str(output),
-                    '--seeds-toml', str(seeds)], cwd=ENGINE, check=True)
-    stamp.write_text(recipe.hexdigest(), encoding='utf-8')
+    else:
+        subprocess.run([sys.executable, '-u', '-m', 'recompiler.cli.vbrecomp_codegen',
+                        '--rom', str(rom), '--module', module, '--out', str(output),
+                        '--seeds-toml', str(seeds)], cwd=ENGINE, check=True)
+        stamp.write_text(recipe.hexdigest(), encoding='utf-8')
+    prepare_inputs(game_root, rom, output, data)
 
 
 if __name__ == '__main__':

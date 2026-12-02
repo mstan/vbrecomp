@@ -167,6 +167,11 @@ std::vector<VBModActivationCallback>& reset_callbacks() {
     return value;
 }
 
+std::vector<VBModCatalogCallback>& catalog_callbacks() {
+    static std::vector<VBModCatalogCallback> value;
+    return value;
+}
+
 std::vector<VBModFrameCallback>& frame_callbacks() {
     static std::vector<VBModFrameCallback> value;
     return value;
@@ -1891,10 +1896,40 @@ bool mod_runtime_initialize(const fs::path& root,
     if (!vb_diagnostics_install(root.u8string().c_str(),game_id.c_str(),rom_sha256.c_str())) {
         set_error(error,"Cannot prepare gameplay diagnostics catalog");return false;
     }
+    for (const auto prepare : catalog_callbacks()) {
+        if (!prepare(root.u8string().c_str(),game_id.c_str(),rom_sha256.c_str())) {
+            set_error(error,"Cannot prepare engine mod catalog or title projection");return false;
+        }
+    }
     if (!scan(runtime, &runtime.error) ||
         !load_state(runtime, &runtime.error)) {
         set_error(error, runtime.error);
         return false;
+    }
+    /* Preserve a saved choice of the older, single-purpose anaglyph feature
+     * when introducing the shared display selector. This moves settings only;
+     * execution snapshots remain specific to their build. */
+    if (!runtime.selections.count("vb-display")) {
+        bool anaglyph = false;
+        for (const auto& item : runtime.packages) {
+            const Package* package = selected_package(runtime, item.first);
+            if (!package) continue;
+            for (const Feature& feature : package->features) {
+                if (std::find(feature.plugins.begin(), feature.plugins.end(),
+                              "vb.display.anaglyph") == feature.plugins.end()) continue;
+                if (!feature_enabled(runtime, *package, feature)) continue;
+                auto& old = runtime.selections[package->id].features[feature.id];
+                old.enabled = false; old.has_enabled = true;
+                anaglyph = true;
+            }
+        }
+        if (anaglyph) {
+            auto& selection = runtime.selections["vb-display"];
+            selection.version = "1.0.0";
+            auto& feature = selection.features["stereo"];
+            feature.enabled = true; feature.has_enabled = true;
+            feature.values["mode"] = "anaglyph";
+        }
     }
     runtime.validation = validate(runtime);
     runtime.initialized = true;
@@ -1965,6 +2000,27 @@ const RecompLauncherCModProvider* mod_runtime_launcher_provider() {
 #endif
 
 }  // namespace VBRecomp
+
+extern "C" int vb_mod_runtime_save_choices_c(void) {
+    auto& runtime = VBRecomp::state();
+    if (!runtime.initialized) {
+        runtime.error = "The mod catalog is not ready.";
+        return 0;
+    }
+    if (!runtime.netplay_selection)
+        return VBRecomp::save_state(runtime, &runtime.error) ? 1 : 0;
+    auto offline = runtime;
+    offline.selections = runtime.offline_selections;
+    return VBRecomp::save_state(offline, &runtime.error) ? 1 : 0;
+}
+
+extern "C" int vb_mod_register_catalog_provider(VBModCatalogCallback callback) {
+    if (!callback) return 0;
+    auto& callbacks = VBRecomp::catalog_callbacks();
+    if (std::find(callbacks.begin(), callbacks.end(), callback) == callbacks.end())
+        callbacks.push_back(callback);
+    return 1;
+}
 
 extern "C" void vb_mod_runtime_begin_netplay_c(void) {
     auto& runtime = VBRecomp::state();

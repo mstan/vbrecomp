@@ -18,9 +18,10 @@ typedef struct VbVipRasterJob {
 } VbVipRasterJob;
 #define VB_VIP_RASTER_JOB_LIMIT 65536
 void vb_vip_raster_set_active(int active); /* Qualified display request only. */
+int vb_vip_raster_active(void);
 void vb_vip_set_capture_revision_tracking(int active);
 void vb_viewport_raster_enable(int active);
-void vb_viewport_raster_track(void); /* Display capture only; never adds state fields. */
+void vb_viewport_raster_track(void); /* Capture ownership also serves deferred snapshots. */
 void vb_viewport_raster_loaded(void);
 int vb_viewport_raster_bank(int slot,int row,VbVipRasterBank*);
 int vb_vip_raster_prepare(const VbVipRasterBank banks[28],int eye,uint32_t bitmap_rows,

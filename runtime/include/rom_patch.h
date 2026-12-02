@@ -20,6 +20,18 @@ typedef struct VbRomDataPatch {
  * No file writes. */
 int vb_rom_patch_select(const VbRomDataPatch* patches, unsigned count, int enabled);
 
+typedef struct VbRomHashPatch {
+    uint32_t offset, size;
+    const uint8_t *source_sha256, *target;
+} VbRomHashPatch;
+
+/* Deferred asset plans do not embed the original image's bytes. A verified
+ * cartridge attachment checks each 32-byte source SHA-256 and retains those
+ * player-supplied spans for exact guards and restoration. Descriptors, hashes
+ * and targets remain alive and unchanged until disabled/replaced. Bounds,
+ * overlap and source/target guards are the same transactional contract above. */
+int vb_rom_patch_select_hashed(const VbRomHashPatch* patches, unsigned count, int enabled);
+
 /* Host only: call after the loaded original ROM passes identity verification. */
 int vb_memory_activate_rom_patches(void);
 

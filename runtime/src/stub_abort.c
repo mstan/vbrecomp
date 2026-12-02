@@ -6,21 +6,12 @@
  * through the TCP debug server.
  */
 #include "stub_abort.h"
+#include "crash_trace.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-/* Phase 2+ crash_trace.c will provide a strong definition. For the
- * Phase 1 skeleton we ship a weak (or, on MSVC, simply strong) fallback
- * so the binary links without crash_trace.c present. */
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((weak))
-void vb_crash_trace_dump_json(const char* path) { (void)path; }
-#else
-void vb_crash_trace_dump_json(const char* path) { (void)path; }
-#endif
 
 static void vb_print_banner(const char* what, uint32_t pc, uint32_t addr) {
     fprintf(stderr,
@@ -32,18 +23,17 @@ static void vb_print_banner(const char* what, uint32_t pc, uint32_t addr) {
         "##\n"
         "##  This is a HARD STUB ABORT. The runtime hit an unimplemented or\n"
         "##  unreachable path. Per CLAUDE.md Rules 0 and 3 this is fatal.\n"
-        "##  See vb_last_run_report.json for the rings at time of abort.\n"
+        "##  Crash report: %s\n"
         "########################################################################\n"
         "\n",
-        what ? what : "(no description)", pc, addr);
+        what ? what : "(no description)", pc, addr,vb_crash_trace_path());
     fflush(stderr);
 }
 
 void vb_stub_abort(const char* what, uint32_t pc, uint32_t addr) {
     vb_print_banner(what, pc, addr);
-    /* Dump rings if the crash module is linked. The Phase 1 skeleton's
-     * weak stub is a no-op; Phase 2 implements the JSON dump. */
-    vb_crash_trace_dump_json("vb_last_run_report.json");
+    vb_crash_trace_failure(what,pc,addr);
+    vb_crash_trace_dump_json(NULL);
     abort();
 }
 

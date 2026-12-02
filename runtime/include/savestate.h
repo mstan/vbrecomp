@@ -26,6 +26,8 @@ int vb_state_register_simulation(const char* id, void* bytes, size_t size,
                                  void* context);
 void vb_memory_state_visit(VbStateVisit visit, void* context);
 void vb_vip_state_visit(VbStateVisit visit, void* context);
+/* Loadable snapshots retain pending draw jobs; canonical digests materialize. */
+void vb_vip_deferred_state_visit(VbStateVisit visit, void* context);
 void vb_vip_presentation_visit(VbStateVisit visit, void* context);
 void vb_vsu_state_visit(VbStateVisit visit, void* context);
 void vb_timer_state_visit(VbStateVisit visit, void* context);

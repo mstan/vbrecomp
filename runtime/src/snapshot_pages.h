@@ -11,14 +11,92 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <limits>
+#include <new>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "retcomm_rbengine/snap_ring.h"
 
 namespace vb_history {
 using std::size_t;
 constexpr size_t page_size=4096;
+constexpr size_t rollback_budget=512u*1024u*1024u,rewind_budget=640u*1024u*1024u;
+// Account allocator headers/alignment as well as requested storage. The fixed
+// bootstrap allowance covers the budget/control block and owning C++ wrappers.
+constexpr size_t allocation_overhead=64,workspace_allowance=32u*1024u;
+class BudgetExceeded:public std::bad_alloc {
+    const char* message;
+public:
+    explicit BudgetExceeded(const char* text):message(text){}
+    const char* what() const noexcept override{return message;}
+};
+class MemoryBudget {
+    size_t limit_bytes,owned_bytes=0,peak_bytes=0;
+    const char* message;
+public:
+    explicit MemoryBudget(size_t limit,const char* text):limit_bytes(limit),message(text){acquire(4096);}
+    void acquire(size_t n) {
+        if(n>limit_bytes-owned_bytes)throw BudgetExceeded(message);
+        owned_bytes+=n;peak_bytes=std::max(peak_bytes,owned_bytes);
+    }
+    void release(size_t n) noexcept{owned_bytes-=n;}
+    size_t used() const{return owned_bytes;}
+    size_t peak() const{return peak_bytes;}
+};
+using BudgetRef=std::shared_ptr<MemoryBudget>;
+// A reservation covers bounded work not allocated through BudgetAllocator,
+// including stack scratch and the opaque C ring's two fixed allocations.
+class Reservation {
+    BudgetRef memory;
+    size_t bytes;
+public:
+    Reservation(BudgetRef budget,size_t n):memory(std::move(budget)),bytes(n){if(memory)memory->acquire(bytes);}
+    ~Reservation(){if(memory)memory->release(bytes);}
+    Reservation(const Reservation&)=delete;
+    Reservation& operator=(const Reservation&)=delete;
+};
+template<class T> class BudgetAllocator {
+    template<class> friend class BudgetAllocator;
+    BudgetRef memory;
+public:
+    using value_type=T;
+    using propagate_on_container_move_assignment=std::true_type;
+    using propagate_on_container_swap=std::true_type;
+    BudgetAllocator() noexcept=default;
+    explicit BudgetAllocator(BudgetRef budget) noexcept:memory(std::move(budget)){}
+    template<class U> BudgetAllocator(const BudgetAllocator<U>& other) noexcept:memory(other.memory){}
+    T* allocate(size_t n) {
+        if(n>(std::numeric_limits<size_t>::max()-allocation_overhead)/sizeof(T))throw std::bad_alloc();
+        const size_t charge=n*sizeof(T)+allocation_overhead;
+        if(memory)memory->acquire(charge);
+        try{return std::allocator<T>{}.allocate(n);}
+        catch(...){if(memory)memory->release(charge);throw;}
+    }
+    void deallocate(T* p,size_t n) noexcept {
+        std::allocator<T>{}.deallocate(p,n);
+        if(memory)memory->release(n*sizeof(T)+allocation_overhead);
+    }
+    BudgetRef budget() const noexcept{return memory;}
+    template<class U> bool operator==(const BudgetAllocator<U>& other) const noexcept{return memory==other.memory;}
+    template<class U> bool operator!=(const BudgetAllocator<U>& other) const noexcept{return !(*this==other);}
+};
+template<class T> struct BudgetDeleter {
+    BudgetAllocator<T> allocator;
+    void operator()(T* p) noexcept {
+        if(p){std::allocator_traits<BudgetAllocator<T>>::destroy(allocator,p);allocator.deallocate(p,1);}
+    }
+};
+template<class T,class... Args>
+std::unique_ptr<T,BudgetDeleter<T>> make_owned(BudgetRef memory,Args&&... args) {
+    BudgetAllocator<T> allocator(std::move(memory));
+    T* value=allocator.allocate(1);
+    try{std::allocator_traits<BudgetAllocator<T>>::construct(allocator,value,std::forward<Args>(args)...);}
+    catch(...){allocator.deallocate(value,1);throw;}
+    return std::unique_ptr<T,BudgetDeleter<T>>(value,BudgetDeleter<T>{allocator});
+}
 struct PageCosts {
     uint64_t live_pages=0,peak_pages=0,allocated_pages=0,copied_bytes=0,hits=0,comparison_span_bytes=0;
     uint64_t version_hits=0;
@@ -36,10 +114,12 @@ struct Page {
 };
 using PageRef=std::shared_ptr<const Page>;
 class PagePool {
+    BudgetRef memory;
     struct Candidate {std::weak_ptr<const Page> page;unsigned hits=0;};
-    using Bucket=std::vector<Candidate>;
-    std::unordered_map<uint64_t,Bucket> index;
-    std::shared_ptr<PageCosts> counters=std::make_shared<PageCosts>();
+    using Bucket=std::vector<Candidate,BudgetAllocator<Candidate>>;
+    using IndexValue=std::pair<const uint64_t,Bucket>;
+    std::unordered_map<uint64_t,Bucket,std::hash<uint64_t>,std::equal_to<uint64_t>,BudgetAllocator<IndexValue>> index;
+    std::shared_ptr<PageCosts> counters;
     size_t bucket_limit;
     struct Version {uint64_t token;std::weak_ptr<const Page> page;};
     struct AddressHash {
@@ -49,10 +129,17 @@ class PagePool {
             return static_cast<size_t>(x);
         }
     };
-    std::unordered_map<const void*,Version,AddressHash> versions;
+    using VersionValue=std::pair<const void* const,Version>;
+    std::unordered_map<const void*,Version,AddressHash,std::equal_to<const void*>,BudgetAllocator<VersionValue>> versions;
     static uint64_t word(const uint8_t* p){uint64_t v;std::memcpy(&v,p,8);return v;}
 public:
-    explicit PagePool(size_t limit=65536):bucket_limit(std::max(size_t(1),limit)){}
+    explicit PagePool(size_t limit=65536,BudgetRef budget={}):
+        memory(budget?std::move(budget):std::make_shared<MemoryBudget>(std::numeric_limits<size_t>::max(),"History memory limit exceeded")),
+        index(0,std::hash<uint64_t>{},std::equal_to<uint64_t>{},BudgetAllocator<IndexValue>(memory)),
+        counters(std::allocate_shared<PageCosts>(BudgetAllocator<PageCosts>(memory))),
+        bucket_limit(std::max(size_t(1),limit)),
+        versions(0,AddressHash{},std::equal_to<const void*>{},BudgetAllocator<VersionValue>(memory)){}
+    BudgetRef budget() const noexcept{return memory;}
     std::shared_ptr<const PageCosts> costs() const{return counters;}
     size_t indexed_buckets() const{return index.size();}
     size_t indexed_versions() const{return versions.size();}
@@ -84,11 +171,13 @@ public:
             // The lookup table owns no pages. Evicting a live weak entry only
             // loses a possible cache hit, never snapshot bytes or ownership.
             if(index.size()>=bucket_limit)index.erase(index.begin());
-            found=index.emplace(key,Bucket{}).first;
+            found=index.emplace(key,Bucket{BudgetAllocator<Candidate>(memory)}).first;
         }
         // Separate Page/control allocations: make_shared would retain the
         // full 4KiB allocation until every cached weak reference expires.
-        PageRef page(new Page(counters,data,n));
+        auto owner=make_owned<Page>(memory,counters,data,n);
+        auto deleter=owner.get_deleter();
+        PageRef page(owner.release(),deleter,BudgetAllocator<Page>(memory));
         auto& bucket=found->second;
         if(bucket.size()>=4) {
             auto victim=std::min_element(bucket.begin(),bucket.end(),
@@ -113,8 +202,11 @@ public:
 };
 struct Snapshot {
     struct Part {size_t offset;PageRef page;};
-    std::vector<Part> parts;
+    std::vector<Part,BudgetAllocator<Part>> parts;
     size_t size=0;
+    Snapshot()=default;
+    explicit Snapshot(BudgetRef memory):parts(BudgetAllocator<Part>(std::move(memory))){}
+    BudgetRef budget() const noexcept{return parts.get_allocator().budget();}
     bool read(size_t offset,void* destination,size_t count) const {
         if(offset>size || count>size-offset || (!destination && count))return false;
         if(!count)return true;
@@ -143,7 +235,7 @@ class Builder {
         snapshot.size+=used;used=0;
     }
 public:
-    explicit Builder(PagePool& p):pool(p){}
+    explicit Builder(PagePool& p):pool(p),snapshot(p.budget()){}
     void append_versioned(const void* bytes,size_t n,uint64_t token) {
         if(n!=page_size || !token){append(bytes,n);return;}
         if(!bytes)throw std::invalid_argument("Null versioned history input");
@@ -169,19 +261,32 @@ public:
     Snapshot finish(){flush();return std::move(snapshot);}
 };
 class Ring {
+    BudgetRef memory;
+    Reservation fixed_storage;
     struct Deleter {void operator()(RbeSnapRing* ring) const {rbe_snap_ring_destroy(ring);}};
     std::unique_ptr<RbeSnapRing,Deleter> ring;
     static unsigned checked_depth(unsigned n) {
         if(!n || n>512)throw std::invalid_argument("Invalid history depth");
         return n;
     }
-    static void release(void* value) {delete static_cast<Snapshot*>(value);}
+    static void release(void* value) {
+        auto* snapshot=static_cast<Snapshot*>(value);
+        BudgetDeleter<Snapshot>{BudgetAllocator<Snapshot>(snapshot->budget())}(snapshot);
+    }
     static int read(const void* value,size_t offset,void* destination,size_t count) {
         return static_cast<const Snapshot*>(value)->read(offset,destination,count);
     }
 public:
     PagePool pool;
-    explicit Ring(unsigned depth):ring(rbe_snap_ring_create(checked_depth(depth))) {
+    explicit Ring(unsigned depth,size_t limit=rollback_budget,const char* message="Rollback history exceeds 512 MiB"):
+        memory(std::make_shared<MemoryBudget>(limit,message)),
+        // rbengine allocates one ring and one depth-element slot array, with
+        // no allocation on object publication. Each slot contains one object,
+        // a data pointer, two sizes and two uint32s; allow ample ABI padding
+        // plus allocator overhead, and a spare slot in the ring structure.
+        fixed_storage(memory,256+(checked_depth(depth)+1)*(sizeof(RbeSnapObject)+8*sizeof(size_t)+64)),
+        ring(rbe_snap_ring_create(depth)),pool(65536,memory) {
+        static_assert(sizeof(Ring)+sizeof(MemoryBudget)+256<4096,"History bootstrap allowance must cover its wrappers");
         if(!ring)throw std::bad_alloc();
     }
     const Snapshot* peek(uint32_t tick) const {
@@ -192,9 +297,10 @@ public:
     void clear(){rbe_snap_ring_clear(ring.get());}
     void store(uint32_t tick,Snapshot snapshot) {
         if(!snapshot.size)throw std::invalid_argument("Empty history snapshot");
+        if(snapshot.budget()!=memory)throw std::invalid_argument("History snapshot belongs to another budget");
         // Build the complete page handle before publishing. No byte flattening;
         // the shared provider owns only tick retention and handle destruction.
-        auto owner=std::make_unique<Snapshot>(std::move(snapshot));
+        auto owner=make_owned<Snapshot>(memory,std::move(snapshot));
         RbeSnapObject object{owner.get(),owner->size,release,read};
         if(!rbe_snap_ring_store_object(ring.get(),tick,&object))throw std::bad_alloc();
         owner.release();
