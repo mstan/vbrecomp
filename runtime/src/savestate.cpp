@@ -100,7 +100,8 @@ void visit(Stream& s, bool presentation) {
         const auto& e=simulation_extensions[i];
         if(s.inspect && !e.validate(s.inspect+s.offset,e.span.size,e.context))s.valid=false;
         if(s.page_inspect) {
-            std::vector<uint8_t> candidate(e.span.size);
+            std::vector<uint8_t,vb_history::BudgetAllocator<uint8_t>> candidate(
+                e.span.size,0,vb_history::BudgetAllocator<uint8_t>(s.page_inspect->budget()));
             if(!s.page_inspect->read(s.offset,candidate.data(),candidate.size())
                || !e.validate(candidate.data(),candidate.size(),e.context))s.valid=false;
         }
@@ -123,8 +124,9 @@ uint32_t get32(const uint8_t* p) {
 void build_hash(uint8_t out[32]) {
     vb_sha256_compute(reinterpret_cast<const uint8_t*>(VB_STATE_BUILD_ID), std::strlen(VB_STATE_BUILD_ID), out);
 }
-void feature_hash(uint8_t out[32]) {
-    std::vector<uint8_t> manifest;
+void feature_hash(uint8_t out[32],vb_history::BudgetRef memory={}) {
+    std::vector<uint8_t,vb_history::BudgetAllocator<uint8_t>> manifest{
+        vb_history::BudgetAllocator<uint8_t>(std::move(memory))};
     uint8_t mods[32];vb_mod_runtime_identity_c(mods);manifest.insert(manifest.end(),mods,mods+32);
     const char* ids[]={vb_renderer_id(),vb_viewport_id()};
     for(const char* id:ids) {
@@ -220,10 +222,12 @@ uint64_t vb_state_history_version_hits(void) {
 /* Private memory snapshots are owned immutable blobs, never file input. Their
  * integrity comes from ownership; only the strict public file/blob interface
  * accepts external data and requires a payload CRC. */
-static int capture_impl(uint8_t** data, size_t* size, int presentation, bool trusted) {
+static int capture_impl(uint8_t** data, size_t* size, int presentation, bool trusted,
+                        vb_history::BudgetRef memory={}) {
     if (!cpu || !data || !size) { error="Snapshot host is not bound"; return 0; }
     *data=nullptr; *size=0;
     try {
+        vb_history::Reservation workspace(memory,vb_history::workspace_allowance);
         // The guest thread owns all visited data. The audio consumer touches
         // only the excluded playback cursor, so capture needs no audio lock.
         Stream count{nullptr,nullptr,header_size}; visit(count,presentation!=0);
@@ -240,9 +244,10 @@ static int capture_impl(uint8_t** data, size_t* size, int presentation, bool tru
         build_hash(allocated+16);std::memcpy(allocated+48,content,32);
         if(!trusted)put32(allocated+80,vb_crc32_compute(allocated+header_size,count.offset-header_size));
         put32(allocated+84,0x01020304u);
-        uint8_t features[32];feature_hash(features);std::memcpy(allocated+88,features,24);
+        uint8_t features[32];feature_hash(features,memory);std::memcpy(allocated+88,features,24);
         *data=owner.release();*size=count.offset;error="";return 1;
-    } catch(const std::bad_alloc&) {error="Snapshot allocation failed";return 0;}
+    } catch(const vb_history::BudgetExceeded& failure){error=failure.what();return 0;}
+      catch(const std::bad_alloc&) {error="Snapshot allocation failed";return 0;}
 }
 int vb_state_capture(uint8_t** data, size_t* size, int presentation) {
     return capture_impl(data,size,presentation,false);
@@ -250,24 +255,30 @@ int vb_state_capture(uint8_t** data, size_t* size, int presentation) {
 static int capture_pages(vb_history::PagePool& pool,vb_history::Snapshot& result) {
     if(!cpu){error="Snapshot host is not bound";return 0;}
     try {
+        vb_history::Reservation workspace(pool.budget(),vb_history::workspace_allowance);
         Stream count{nullptr,nullptr,header_size};visit(count,true);
         if(count.offset>max_size){error="Snapshot exceeds limit";return 0;}
         std::array<uint8_t,header_size> header{};
         std::memcpy(header.data(),"VBSTATE2",8);put32(header.data()+8,(uint32_t)count.offset);
         put32(header.data()+12,3u);build_hash(header.data()+16);
         std::memcpy(header.data()+48,content,32);put32(header.data()+84,0x01020304u);
-        uint8_t features[32];feature_hash(features);std::memcpy(header.data()+88,features,24);
+        uint8_t features[32];feature_hash(features,pool.budget());std::memcpy(header.data()+88,features,24);
         vb_history::Builder builder(pool);builder.append(header.data(),header.size());
         Stream output{nullptr,nullptr,header_size};output.page_output=&builder;visit(output,true);
         result=builder.finish();
         if(result.size!=count.offset){error="Snapshot layout changed during capture";return 0;}
         ++capture_costs.paged_captures;
         error="";return 1;
-    } catch(const std::bad_alloc&){error="Snapshot allocation failed";return 0;}
+    } catch(const vb_history::BudgetExceeded& failure){error=failure.what();return 0;}
+      catch(const std::bad_alloc&){error="Snapshot allocation failed";return 0;}
 }
 static int restore_impl(const uint8_t* data, size_t size, bool trusted, bool keep_history,
                         bool inspect_only=false,int (*policy)(void*)=nullptr,void* context=nullptr,
                         const vb_history::Snapshot* pages=nullptr) {
+    const auto memory=pages?pages->budget():vb_history::BudgetRef{};
+    // Private loads retain their entire history while validating/restoring.
+    // Charge their stack scratch and flat undo copy to the same history cap.
+    vb_history::Reservation workspace(memory,vb_history::workspace_allowance+65536);
     std::array<uint8_t,header_size> page_header;
     if(pages) {
         if(!trusted || pages->size!=size){error="Invalid private snapshot source";return 0;}
@@ -275,7 +286,7 @@ static int restore_impl(const uint8_t* data, size_t size, bool trusted, bool kee
         data=page_header.data();
     }
     uint8_t build[32];build_hash(build);
-    uint8_t features[32];feature_hash(features);
+    uint8_t features[32];feature_hash(features,memory);
     if(!cpu || !data || size<header_size || size>max_size || std::memcmp(data,"VBSTATE2",8)
        || get32(data+8)!=size || get32(data+12)!=(trusted?3u:1u) || std::memcmp(data+16,build,32)
        || std::memcmp(data+48,content,32) || get32(data+84)!=0x01020304u
@@ -290,8 +301,9 @@ static int restore_impl(const uint8_t* data, size_t size, bool trusted, bool kee
     if(!inspect.valid) {error="Snapshot contains invalid game simulation state";return 0;}
     // Keep the original state until every range validator accepts the loaded
     // scalars. No guest instruction, device tick or output callback runs here.
+    vb_history::Reservation backup_storage(memory,count.offset+vb_history::allocation_overhead);
     uint8_t* backup=nullptr;size_t backup_size=0;
-    if(!capture_impl(&backup,&backup_size,1,true))return 0;
+    if(!capture_impl(&backup,&backup_size,1,true,memory))return 0;
     AudioGuard guard;
     std::array<uint8_t,65536> old_sram;
     std::memcpy(old_sram.data(),vb_cart_ram_data(),old_sram.size());
@@ -382,26 +394,25 @@ int vb_rewind_enable(unsigned depth) {
     if(!cpu){error="Snapshot host is not bound";return 0;}
     Stream count{nullptr,nullptr,header_size};visit(count,true);const size_t size=count.offset;
     if(size>max_size){error="Snapshot exceeds limit";return 0;}
-    /* Full stereo attribution + viewport snapshots exceed 16 MiB. Preserve
-     * the default 32 entries with those supported features, still bounded. */
-    if(size>640u*1024u*1024u/depth) {
-        error="Rewind history exceeds 640 MiB; reduce the frame count";return 0;
-    }
     try {
-        auto next=std::make_unique<vb_history::Ring>(depth);
+        auto next=std::make_unique<vb_history::Ring>(depth,vb_history::rewind_budget,
+            "Rewind history exceeds 640 MiB; reduce the frame count");
         vb_rewind_shutdown();rewind_ring=next.release();return 1;
-    } catch(const std::bad_alloc&){error="Snapshot allocation failed";return 0;}
+    } catch(const vb_history::BudgetExceeded& failure){error=failure.what();return 0;}
+      catch(const std::bad_alloc&){error="Snapshot allocation failed";return 0;}
 }
 void vb_rewind_shutdown(void){if(rewind_ring)++rewind_revision;delete rewind_ring;rewind_ring=nullptr;}
 static int store_pages(vb_history::Ring& ring,uint32_t tick) {
     try {
         vb_history::Snapshot snapshot;if(!capture_pages(ring.pool,snapshot))return 0;
         ring.store(tick,std::move(snapshot));return 1;
-    } catch(const std::bad_alloc&){error="Snapshot allocation failed";return 0;}
+    } catch(const vb_history::BudgetExceeded& failure){error=failure.what();return 0;}
+      catch(const std::bad_alloc&){error="Snapshot allocation failed";return 0;}
 }
 static int load_pages(const vb_history::Snapshot* snapshot) {
     if(!snapshot)return 0;
     try {return restore_impl(nullptr,snapshot->size,true,true,false,nullptr,nullptr,snapshot);}
+    catch(const vb_history::BudgetExceeded& failure){error=failure.what();return 0;}
     catch(const std::bad_alloc&){error="Snapshot allocation failed";return 0;}
 }
 int vb_rewind_record(uint32_t tick) {
@@ -420,14 +431,17 @@ unsigned vb_rewind_count(void){return rewind_ring?rewind_ring->count():0;}
 int vb_rewind_has(uint32_t tick){return rewind_ring && rewind_ring->peek(tick);}
 int vb_rewind_enabled(void){return rewind_ring!=nullptr;}
 uint64_t vb_rewind_revision(void){return rewind_revision;}
-struct VbRollbackHistory {vb_history::Ring ring;explicit VbRollbackHistory(unsigned depth):ring(depth){}};
+struct VbRollbackHistory {
+    vb_history::Ring ring;
+    explicit VbRollbackHistory(unsigned depth):ring(depth,vb_history::rollback_budget){}
+};
 VbRollbackHistory* vb_rollback_history_create(unsigned depth) {
     if(depth<2 || depth>512)return nullptr;
     if(!cpu){error="Snapshot host is not bound";return nullptr;}
     Stream count{nullptr,nullptr,header_size};visit(count,true);const size_t size=count.offset;
     if(size>max_size){error="Snapshot exceeds limit";return nullptr;}
-    if(size>512u*1024u*1024u/depth){error="Rollback history exceeds 512 MiB";return nullptr;}
     try {return new VbRollbackHistory(depth);}
+    catch(const vb_history::BudgetExceeded& failure){error=failure.what();return nullptr;}
     catch(const std::bad_alloc&){error="Snapshot allocation failed";return nullptr;}
 }
 void vb_rollback_history_destroy(VbRollbackHistory* h) {
