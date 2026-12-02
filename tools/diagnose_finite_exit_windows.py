@@ -17,6 +17,7 @@ import sys
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('baseline','candidate','rom','route','color','out'):p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--color-feature',required=True,help='Feature to enable from --color, as package:feature')
     p.add_argument('--cdb',type=Path,default=Path('C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe'))
     a=p.parse_args()
     if os.name!='nt' or ctypes.sizeof(ctypes.c_void_p)!=8 or not a.cdb.is_file():
@@ -52,7 +53,7 @@ def main():
         child=[str(exe.resolve()),'--rom',str(a.rom.resolve()),'--measure-runtime','4000','--measure-window','384x448',
                '--benchmark-route',str(a.route.resolve()),'--stereo','--no-save','--config',str(config.resolve()),
                '--mods-dir',str((directory/'mods').resolve()),'--rewind-frames','32','--rewind-interval','6',
-               '--install-mod',str(a.color.resolve()),'--enable-mod','zero-racers.full-color:full-color']
+               '--install-mod',str(a.color.resolve()),'--enable-mod',a.color_feature]
         command=[str(a.cdb),'-G','-o','-y',str(empty.resolve()),'-cf',str(command_file.resolve()),*child]
         row=dict(label=label,command=command,exe_sha256=hashlib.sha256(raw).hexdigest(),status='running')
         report['runs'].append(row);save()

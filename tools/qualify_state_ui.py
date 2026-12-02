@@ -23,9 +23,12 @@ def main():
     p.add_argument('--route',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--mod-archive',type=Path)
+    p.add_argument('--mod-feature',help='Feature to enable from --mod-archive, as package:feature')
     p.add_argument('--configured-history',action='store_true',help='Exercise persisted cadence and default enablement instead of CLI history flags')
     p.add_argument('--port',type=int,default=15874)
-    a=p.parse_args();a.out=a.out.resolve();a.out.mkdir(parents=True,exist_ok=True)
+    a=p.parse_args()
+    if bool(a.mod_archive)!=bool(a.mod_feature):p.error('--mod-archive and --mod-feature must be supplied together')
+    a.out=a.out.resolve();a.out.mkdir(parents=True,exist_ok=True)
     profile=a.out/'profile-é-試験';profile.mkdir()
     report={'passed':False,'checks':[],'runtime_sha256':hashlib.sha256(a.runtime.read_bytes()).hexdigest(),
             'scope':'real SDL queue and host UI, dummy devices; physical drivers/held OS keys unverified'}
@@ -44,7 +47,7 @@ def main():
                  '--port',str(a.port),'--no-save','--config',str(profile/'settings.cfg'),
                  '--mods-dir',str(profile/'mods'),'--state-file',str(profile/'quick.state')]
         if not a.configured_history:command+=['--rewind-frames','8','--rewind-interval','3']
-        if a.mod_archive:command+=['--install-mod',str(a.mod_archive.resolve()),'--enable-mod','zero-racers.full-color:full-color']
+        if a.mod_archive:command+=['--install-mod',str(a.mod_archive.resolve()),'--enable-mod',a.mod_feature]
         env={k:v for k,v in os.environ.items() if not k.startswith('VBRECOMP_')}
         env.update(SDL_AUDIODRIVER='dummy',SDL_VIDEODRIVER='dummy',SDL_RENDER_DRIVER='software',
                    SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT='0xffff/0xffff')

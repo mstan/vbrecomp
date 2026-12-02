@@ -18,24 +18,27 @@ def main():
         p.add_argument('--' + n, type=Path, required=True)
     p.add_argument('--color', type=Path)
     p.add_argument('--wide', type=Path)
-    p.add_argument('--color-feature', default='wario-land-color:color')
+    p.add_argument('--color-feature', help='Feature to enable from --color, as package:feature')
+    p.add_argument('--wide-feature', help='Feature to enable from --wide, as package:feature')
     p.add_argument('--game-argument', action='append', default=[])
     p.add_argument('--every-segment', action='store_true')
     p.add_argument('--canonical-digest', action='store_true', help='Compare complete canonical payload, including title-owned simulation spans')
     p.add_argument('--port', type=int, default=16720)
     p.add_argument('--final-only', action='store_true', help='Reuse prior route comparisons; check final state, lifecycle and geometry')
     args = p.parse_args()
+    if bool(args.color)!=bool(args.color_feature):p.error('--color and --color-feature must be supplied together')
+    if bool(args.wide)!=bool(args.wide_feature):p.error('--wide and --wide-feature must be supplied together')
     args.out = args.out.resolve(); args.out.mkdir(parents=True, exist_ok=False)
     report = dict(passed=False, final_only=args.final_only, checks=[], checkpoints=[], identities={n: dict(path=str(v.resolve()),
         sha256=hashlib.sha256(v.read_bytes()).hexdigest()) for n in ('reference','candidate','rom','route','color','wide')
         if (v := getattr(args, n))})
     def save(): (args.out / 'report.json').write_text(json.dumps(report, indent=2))
-    report['features']=dict(color_feature=args.color_feature if args.color else None,wide=bool(args.wide),game_arguments=args.game_argument)
+    report['features']=dict(color_feature=args.color_feature,wide=bool(args.wide),wide_feature=args.wide_feature,game_arguments=args.game_argument)
     report.update(command=sys.argv,harness_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),canonical_digest=args.canonical_digest)
     extra=list(args.game_argument)
-    for archive,feature in ((args.color,args.color_feature),(args.wide,'wario-land-widescreen:widescreen')):
+    for archive,feature in ((args.color,args.color_feature),(args.wide,args.wide_feature)):
         if archive: extra += ['--install-mod',str(archive.resolve()),'--enable-mod',feature]
-    if args.wide: extra += ['--set-mod-option','wario-land-widescreen:widescreen:aspect=adaptive']
+    if args.wide: extra += ['--set-mod-option',args.wide_feature+':aspect=adaptive']
     def image(r, path, eye):
         r.client.command('screenshot', presented=1, eye=eye, path=path.as_posix())
         return path.read_bytes()
