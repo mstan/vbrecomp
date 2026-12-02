@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import urllib.request
+from dependency_notices import appimage_runtime_notices
 
 
 APPIMAGE_TOOL_VERSION = '1.9.1'
@@ -100,12 +101,14 @@ def make_appimage(payload, appdir, output, data, cache, icon):
                '\nCategories=Game;\nTerminal=false\n')
     (appdir / (data['id'] + '.desktop')).write_text(desktop, encoding='utf-8')
     tool, runtime, arch = appimage_tool(cache)
+    notices = appimage_runtime_notices(tool, runtime, binaries / 'licenses/appimage-runtime',
+                                      cache, APPIMAGE_TOOL_VERSION)
     environment = dict(os.environ, ARCH=arch, APPIMAGE_EXTRACT_AND_RUN='1')
     subprocess.run([str(tool), '--runtime-file', str(runtime), '--no-appstream',
                     str(appdir), str(output)], env=environment, cwd=cache, check=True)
     output.chmod(0o755)
     return {'appimagetool': APPIMAGE_TOOL_VERSION, 'tool_sha256': file_sha(tool),
-            'runtime_sha256': file_sha(runtime)}
+            'runtime_sha256': file_sha(runtime), **notices}
 
 
 def make_macos_app(payload, application, data, version):
