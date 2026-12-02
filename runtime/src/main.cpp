@@ -887,6 +887,7 @@ int main(int argc, char** argv) {
     SDL_AudioDeviceID aud = 0;
     Uint64            sdl_freq = 0;
     Uint64            sdl_period = 0;
+    bool              was_turbo = false;
     Uint64            sdl_deadline = 0;
     int               tex_w = VB_RT_EYE_W;
     int               tex_h = stereo && !vb_stereo_anaglyph_enabled() ? VB_RT_EYE_H * 2 : VB_RT_EYE_H;
@@ -1002,7 +1003,7 @@ int main(int argc, char** argv) {
         } else {
             SDL_PauseAudioDevice(aud, vb_host_config.audio ? 0 : 1);
             std::printf("vb-runtime: SDL audio at %d Hz, %d-frame "
-                        "buffer\n", have.freq, have.samples);
+                        "buffer (%s)\n", have.freq, have.samples, SDL_GetCurrentAudioDriver());
             std::fflush(stdout);
         }
 #if defined(RECOMP_LAUNCHER)
@@ -1324,8 +1325,9 @@ int main(int argc, char** argv) {
         /* The configured keyboard/controller drives a windowed game unless
          * a TCP input override is active. clear_input restores physical input. */
 #if VB_RUNTIME_HAVE_SDL
-        if (capture_mode && vb_capture_has_input()) {
-            /* Scripted input stands in for the keyboard/controller. */
+        if (vb_capture_has_input()) {
+            /* Scripted input also works with normal paced playback and audio;
+             * supplying input alone does not enable offline capture. */
             vb_input_set_pad(vb_capture_pad(0, cpu.frame + 1));
             VbGameInputs physical{};
             for (unsigned seat = 1; seat < vb_host_player_count(); ++seat)
@@ -1496,6 +1498,16 @@ int main(int argc, char** argv) {
             /* Pace to VB_RT_FRAME_HZ â€” TAB skips the wait (turbo). */
             const Uint8* keys = SDL_GetKeyboardState(nullptr);
             const bool turbo = measure_runtime || capture_mode || (keys && keys[SDL_SCANCODE_TAB]);
+            if (was_turbo && !turbo && aud) {
+                /* Turbo advances sound synthesis ahead of the audio device.
+                 * Returning to real time cannot drain that lead: production
+                 * and playback now advance at the same rate. Resume from the
+                 * current picture instead of playing the old turbo backlog. */
+                SDL_LockAudioDevice(aud);
+                vb_vsu_discard_playback();
+                SDL_UnlockAudioDevice(aud);
+            }
+            was_turbo = turbo;
             Uint64 now = SDL_GetPerformanceCounter();
             if (sdl_deadline == 0 || now >= sdl_deadline + sdl_period * 3) {
                 /* Either first present or we fell badly behind; resync. */
