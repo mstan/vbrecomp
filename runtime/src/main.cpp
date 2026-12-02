@@ -117,6 +117,11 @@ static void print_help(const char* argv0) {
         "  --measure-runtime N  Run N uncapped frames with SDL render/present/audio.\n"
         "  --benchmark-route PATH  Decimal frame-count and pad-mask per line.\n"
         "  --state-file PATH  F5 quick save / F6 quick load; F7 slot browser.\n"
+        "  --load-state PATH  Restore a same-build snapshot; exit if it is refused.\n"
+        "  --load-state-if-compatible PATH  Restore when valid for this build/mods;\n"
+        "                   otherwise keep the normal cold start.\n"
+        "  --save-state-on-exit PATH  Save a snapshot on clean exit, after any\n"
+        "                   requested finite frame workload completes.\n"
         "  --rewind-frames N  Keep 2..512 local snapshots; F8 opens rewind.\n"
         "  --rewind-interval N  Frames per snapshot (1..60; CLI depth defaults 1).\n"
         "  --paused         Start paused (requires debug tools).\n"
@@ -639,6 +644,8 @@ int main(int argc, char** argv) {
     capture_cfg.from = -1; capture_cfg.to = -1; capture_cfg.every = 1;
     bool capture_mode = false;
     const char* load_state_path = nullptr;
+    bool load_state_if_compatible = false;
+    const char* save_state_on_exit_path = nullptr;
     uint32_t last_captured_frame = 0;
 
 
@@ -717,8 +724,11 @@ int main(int argc, char** argv) {
                 measure_window_height < 128 || measure_window_height > 8192) {
                 std::fputs("--measure-window requires WIDTHxHEIGHT in 128..8192\n", stderr); return 2;
             }
-        } else if (a == "--load-state" && i + 1 < argc) {
+        } else if ((a == "--load-state" || a == "--load-state-if-compatible") && i + 1 < argc) {
+            load_state_if_compatible = a == "--load-state-if-compatible";
             load_state_path = argv[++i];
+        } else if (a == "--save-state-on-exit" && i + 1 < argc) {
+            save_state_on_exit_path = argv[++i];
         } else if (a == "--state-file" && i + 1 < argc) {
             state_file = argv[++i];
         } else if (a == "--rewind-frames" && i + 1 < argc) {
@@ -1179,7 +1189,8 @@ int main(int argc, char** argv) {
         const int loaded = vb_state_load_file(load_state_path);
         std::fprintf(stderr, "vb-runtime: load state %s: %s\n", load_state_path,
                      loaded != 0 ? "loaded" : vb_state_error());
-        if (!loaded) { if(capture_mode)vb_capture_finish(); return 3; }
+        if (!loaded && !load_state_if_compatible) { if(capture_mode)vb_capture_finish(); return 3; }
+        if (!loaded) std::fputs("vb-runtime: keeping the cold start with the selected mods.\n", stderr);
     }
     VbStateCaptureCosts initial_capture_costs{};
     vb_state_capture_costs(&initial_capture_costs);
@@ -1662,6 +1673,19 @@ int main(int argc, char** argv) {
         }
     }
     vb_watchdog_stop();
+    bool exit_state_ok = true;
+    if (save_state_on_exit_path && !return_to_launcher) {
+        const uint32_t target = frame_limit ? frame_limit : benchmark_frames;
+        if (target && cpu.frame < target) {
+            std::fprintf(stderr, "vb-runtime: cannot save exit state %s: finite workload stopped at frame %u before %u\n",
+                         save_state_on_exit_path, cpu.frame, target);
+            exit_state_ok = false;
+        } else {
+            exit_state_ok = vb_state_save_file(save_state_on_exit_path) != 0;
+            std::fprintf(stderr, "vb-runtime: save state on exit %s: %s\n", save_state_on_exit_path,
+                         exit_state_ok ? "saved" : vb_state_error());
+        }
+    }
     vb_netplay_stop();
     vb_state_shutdown();
     vb_state_ui_shutdown();
@@ -1690,6 +1714,7 @@ int main(int argc, char** argv) {
     vb_ring_frame_shutdown();
     vb_wtrace_shutdown();
     vb_fntrace_shutdown();
+    if (!exit_state_ok) return 10;
     if(!save_ok)return 6;
     if(!return_to_launcher)return network_exit;
     if(!vb_host_end_multiplayer_sram(true)){std::puts(vb_host_error().c_str());return 6;}

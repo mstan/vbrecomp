@@ -78,7 +78,7 @@ python tools/_ping.py --port 4390
 ```
 
 A bare `cmake -S . -B build` is a development configuration: `VBRECOMP_DEBUG_TOOLS=ON`
-(TCP debug server plus the always-on wtrace/fntrace rings), `VBRECOMP_CPUHOOK=OFF`,
+(TCP debug server and development/debug wtrace/fntrace rings), `VBRECOMP_CPUHOOK=OFF`,
 and build type Debug on single-config generators. The shared driver defaults
 to quick player builds with no TCP server or debug rings; `--development`
 enables both for review controls. CPU-hook recording remains off.

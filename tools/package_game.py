@@ -75,7 +75,7 @@ def main():
                 shutil.copy2(source, stage / source.name)
         if platform.system() == 'Darwin':
             # SDL and every non-system dylib travel with the executable.
-            subprocess.run(['dylibbundler', '-b', '-x', str(stage / executable),
+            subprocess.run(['dylibbundler', '-cd', '-b', '-x', str(stage / executable),
                             '-d', str(stage / 'libs'), '-p', '@executable_path/libs'], check=True)
             subprocess.run(['codesign', '--force', '--sign', '-', str(stage / executable)], check=True)
         elif platform.system() == 'Linux':

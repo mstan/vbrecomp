@@ -38,6 +38,12 @@ function(vb_add_game)
     target_compile_definitions(vb-runtime PRIVATE VB_GAME_ID="${id}" VB_GAME_TITLE="${title}"
         VB_GAME_SHA256="${sha256}" VB_GAME_CRC32=${crc32}u VB_GAME_REGION="${region}"
         VB_GAME_LOCAL_PLAYERS=${players} VB_GAME_DEFAULT_INTERNAL_SCALE=${internal_scale})
+    # Runtime mods may provide branch rules in a player build. Only the TCP
+    # command that edits those rules belongs to the developer interface.
+    string(JSON branch_rules ERROR_VARIABLE missing GET "${game}" branch_rules)
+    if(NOT missing AND branch_rules)
+        target_compile_definitions(vb-runtime PRIVATE VB_BRANCH_OVERRIDES=1)
+    endif()
     foreach(list_key sources identity_sources)
         string(JSON count ERROR_VARIABLE missing LENGTH "${game}" ${list_key})
         if(NOT missing AND count GREATER 0)
