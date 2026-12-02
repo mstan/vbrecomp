@@ -5,6 +5,9 @@
 #include <recomp_mod/archive.hpp>
 #include "recomp_mod.h"
 #include "diagnostics_service.h"
+#if VB_RUNTIME_HAVE_NETPLAY && defined(RECOMP_LAUNCHER)
+#include "recomp_netplay_host.h"
+#endif
 
 #include "vb_crc32.h"
 #include "vb_sha256.h"
@@ -19,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <set>
@@ -174,6 +178,8 @@ struct Runtime {
     std::string rom_sha256;
     std::map<std::string, std::map<std::string, Package>> packages;
     std::map<std::string, PackageSelection> selections;
+    std::map<std::string, PackageSelection> offline_selections;
+    bool netplay_selection = false;
     Validation validation;
     Validation committed;
     std::string error;
@@ -1429,6 +1435,7 @@ int provider_set_option(void*, const char*, const char*,
 }
 
 int provider_commit(void*, const char* image_path) {
+    vb_mod_runtime_end_netplay_c();
     std::string error;
     if (!mod_runtime_commit(
             image_path ? fs::path(image_path) : fs::path(), &error)) {
@@ -1437,6 +1444,12 @@ int provider_commit(void*, const char* image_path) {
     }
     state().error.clear();
     return 1;
+}
+
+int provider_commit_netplay(void*, const char* image_path) {
+    vb_mod_runtime_begin_netplay_c();
+    return mod_runtime_commit(image_path ? fs::u8path(image_path) : fs::path(),
+                              &state().error) ? 1 : 0;
 }
 
 const char* provider_error(void*) {
@@ -1657,13 +1670,206 @@ RecompLauncherCModProvider provider = {
     provider_diagnostic_get,
     ".vbmod",
     "VBRecomp mod package (.vbmod)",
-    nullptr,
+    provider_commit_netplay,
     provider_feature_resource_count,
     provider_feature_resource_get,
     provider_feature_resource_set_path,
     nullptr,
     nullptr,
 };
+
+#if VB_RUNTIME_HAVE_NETPLAY
+/* The lobby carries feature/options only. Resource paths remain local and the
+ * normal validator and committed content identity still verify their bytes. */
+std::string netplay_option_encode(const std::string& value) {
+    static const char hex[] = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char c : value) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.') out += char(c);
+        else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
+    }
+    return out;
+}
+
+bool netplay_option_decode(const std::string& value, std::string& out) {
+    out.clear();
+    for (size_t i = 0; i < value.size(); ++i) {
+        if (value[i] != '%') { out += value[i]; continue; }
+        if (i + 2 >= value.size()) return false;
+        const auto digit = [](char c) {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        const int a = digit(value[i + 1]), b = digit(value[i + 2]);
+        if (a < 0 || b < 0 || !(a || b)) return false;
+        out += char(a * 16 + b); i += 2;
+    }
+    return true;
+}
+
+std::string netplay_effective_set(Runtime& runtime) {
+    std::string text;
+    for (const Package* package : selected_packages(runtime)) {
+        std::map<std::string, const Feature*> features;
+        for (const Feature& feature : package->features)
+            if (feature_enabled(runtime, *package, feature)) features[feature.id] = &feature;
+        for (const auto& [id, feature] : features) {
+            text += package->id + "@" + package->version + "/" + id;
+            std::map<std::string, std::string> options;
+            for (const Option& option : package->options)
+                if (option.feature_id == id)
+                    options[option.id] = option_value(runtime, *package, *feature, option);
+            for (const auto& [key, value] : options)
+                text += " " + key + "=" + netplay_option_encode(value);
+            text += '\n';
+        }
+    }
+    return text.empty() ? "(none)\n" : text;
+}
+
+int netplay_effective(void*, char* out, uint32_t cap) {
+    const auto text = netplay_effective_set(state());
+    if (out && cap) std::snprintf(out, cap, "%s", text.c_str());
+    return int(text.size());
+}
+
+int netplay_rows(void*, RNetLobbyModPkg* out, int max, bool plan) {
+    if (!out || max <= 0) return 0;
+    int n = 0;
+    for (const auto& [id, versions] : state().packages) {
+        const Package* selected = selected_package(state(), id);
+        for (const auto& [version, package] : versions) {
+            if (plan && &package != selected) continue;
+            std::string features;
+            if (plan) for (const auto& feature : package.features) {
+                if (!feature_enabled(state(), package, feature)) continue;
+                if (!features.empty()) features += ',';
+                features += feature.id;
+            }
+            if (plan && features.empty()) continue;
+            if (n == max) return n;
+            auto& row = out[n++]; row = {};
+            copy_text(row.id, id); copy_text(row.ver, version);
+            copy_text(row.name, package.name); copy_text(row.feats, features);
+        }
+    }
+    return n;
+}
+int netplay_plan_rows(void* ctx, RNetLobbyModPkg* out, int max) {
+    return netplay_rows(ctx, out, max, true);
+}
+int netplay_installed_rows(void* ctx, RNetLobbyModPkg* out, int max) {
+    return netplay_rows(ctx, out, max, false);
+}
+
+int netplay_have_package(void*, const char* id, const char* version,
+                         char* name, uint32_t cap) {
+    if (!id) return 0;
+    const auto found = state().packages.find(id);
+    if (found == state().packages.end() || found->second.empty()) return 0;
+    const auto package = version ? found->second.find(version) : std::prev(found->second.end());
+    if (package == found->second.end()) return 0;
+    if (name && cap) std::snprintf(name, cap, "%s", package->second.name.c_str());
+    return 1;
+}
+
+int netplay_missing_files(void*, const char* id, char* out, uint32_t cap) {
+    const Package* package = id ? selected_package(state(), id) : nullptr;
+    std::string missing; int count = 0;
+    if (package) for (const Feature& feature : package->features) {
+        bool bad = false;
+        for (const Resource& resource : package->resources)
+            if (resource.feature_id == feature.id)
+                bad |= !validate_resource_file(resource,
+                    resource_path(state(), *package, feature, resource), nullptr);
+        if (bad) { if (!missing.empty()) missing += ','; missing += feature.id; ++count; }
+    }
+    if (out && cap) std::snprintf(out, cap, "%s", missing.c_str());
+    return count;
+}
+
+int netplay_check_set(void*, const char* want, char* reason, uint32_t cap) {
+    std::string problem;
+    const auto validation = validate(state());
+    if (!validation.ok) problem = validation.diagnostics.front().message;
+    else if (!want || netplay_effective_set(state()) != want)
+        problem = "The enabled features or options differ from the host.";
+    if (reason && cap) std::snprintf(reason, cap, "%s", problem.c_str());
+    return problem.empty() ? 0 : -1;
+}
+
+int netplay_adopt_set(void*, const char* want, char* reason, uint32_t cap) {
+    Runtime candidate = state();
+    std::string problem;
+    for (const auto& [id, versions] : candidate.packages)
+        for (const auto& [version, package] : versions)
+            for (const Feature& feature : package.features) {
+                auto& selection = candidate.selections[id].features[feature.id];
+                selection.enabled = false; selection.has_enabled = true;
+            }
+    std::set<std::string> seen;
+    std::istringstream lines(want ? want : ""); std::string line;
+    while (std::getline(lines, line)) {
+        if (line == "(none)") continue;
+        std::istringstream fields(line); std::string key;
+        if (!(fields >> key)) { problem = "Malformed host mod selection."; break; }
+        const auto at = key.find('@'), slash = key.find('/', at == std::string::npos ? 0 : at);
+        if (at == std::string::npos || slash == std::string::npos || !seen.insert(key).second) {
+            problem = "Malformed or duplicate host feature."; break;
+        }
+        const auto id = key.substr(0, at), version = key.substr(at + 1, slash - at - 1), feature_id = key.substr(slash + 1);
+        const auto installed = candidate.packages.find(id);
+        if (installed == candidate.packages.end() || !installed->second.count(version)) {
+            problem = "Install the host's mod package: " + id + "@" + version; break;
+        }
+        auto& selection = candidate.selections[id];
+        if (std::any_of(seen.begin(), seen.end(), [&](const std::string& entry) {
+                return entry.compare(0, id.size() + 1, id + "@") == 0 && entry.substr(0, entry.find('/')) != id + "@" + version;
+            })) { problem = "The host selected two versions of one package."; break; }
+        selection.version = version;
+        const Package& package = installed->second.at(version);
+        const Feature* feature = find_feature(package, feature_id);
+        if (!feature) { problem = "Unknown host feature: " + key; break; }
+        auto& selected = selection.features[feature_id];
+        selected.enabled = selected.has_enabled = true; selected.values.clear();
+        std::set<std::string> options;
+        while (fields >> key) {
+            const auto equal = key.find('='); std::string value;
+            const auto option_id = key.substr(0, equal);
+            const Option* option = find_option(package, feature_id, option_id);
+            if (equal == std::string::npos || !option || !options.insert(option_id).second ||
+                !netplay_option_decode(key.substr(equal + 1), value) || !validate_option_value(*option, value, &problem)) {
+                if (problem.empty()) problem = "Invalid host feature option.";
+                break;
+            }
+            selected.values[option_id] = value;
+        }
+        if (!problem.empty()) break;
+    }
+    if (problem.empty() && (!want || netplay_effective_set(candidate) != want))
+        problem = "The host mod selection is incomplete or noncanonical.";
+    candidate.validation = validate(candidate);
+    if (problem.empty() && !candidate.validation.ok)
+        problem = candidate.validation.diagnostics.front().message;
+    if (!problem.empty()) {
+        state().error = problem;
+        if (reason && cap) std::snprintf(reason, cap, "%s", problem.c_str());
+        return -1;
+    }
+    vb_mod_runtime_begin_netplay_c();
+    state().selections = std::move(candidate.selections);
+    state().validation = std::move(candidate.validation); state().error.clear();
+    if (reason && cap) reason[0] = 0;
+    return 0;
+}
+
+const RecompNetplayModHooks netplay_mod_hooks = {
+    netplay_plan_rows, netplay_installed_rows, netplay_effective, nullptr,
+    netplay_check_set, netplay_adopt_set, netplay_have_package,
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, netplay_missing_files
+};
+#endif
 #endif
 
 }  // namespace
@@ -1728,7 +1934,7 @@ bool mod_runtime_commit(const fs::path& rom_path, std::string* error) {
     if(!committed_mod_identity(runtime,identity,&runtime.error)) {
         set_error(error,runtime.error);return false;
     }
-    if (!save_state(runtime, &runtime.error)) {
+    if (!runtime.netplay_selection && !save_state(runtime, &runtime.error)) {
         set_error(error, runtime.error);
         return false;
     }
@@ -1759,6 +1965,28 @@ const RecompLauncherCModProvider* mod_runtime_launcher_provider() {
 #endif
 
 }  // namespace VBRecomp
+
+extern "C" void vb_mod_runtime_begin_netplay_c(void) {
+    auto& runtime = VBRecomp::state();
+    if (!runtime.netplay_selection) {
+        runtime.offline_selections = runtime.selections;
+        runtime.netplay_selection = true;
+    }
+}
+extern "C" void vb_mod_runtime_end_netplay_c(void) {
+    auto& runtime = VBRecomp::state();
+    if (!runtime.netplay_selection) return;
+    runtime.selections = std::move(runtime.offline_selections);
+    runtime.netplay_selection = false;
+    runtime.validation = VBRecomp::validate(runtime);
+}
+extern "C" const RecompNetplayModHooks* vb_mod_runtime_netplay_hooks_c(void) {
+#if VB_RUNTIME_HAVE_NETPLAY && defined(RECOMP_LAUNCHER)
+    return &VBRecomp::netplay_mod_hooks;
+#else
+    return nullptr;
+#endif
+}
 
 extern "C" int vb_mod_register_activation_plugin(
     const char* id, VBModActivationCallback callback) {

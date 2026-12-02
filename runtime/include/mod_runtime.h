@@ -48,6 +48,7 @@ typedef void (*VBModActivationCallback)(void);
 typedef void (*VBModFrameCallback)(void);
 
 struct RecompLauncherCModProvider;
+struct RecompNetplayModHooks;
 
 int vb_mod_runtime_initialize_c(const char* root,
                                   const char* game_id,
@@ -60,6 +61,11 @@ void vb_mod_runtime_activate_plugins_c(void);
 void vb_mod_runtime_identity_c(uint8_t out[32]);
 const struct RecompLauncherCModProvider*
 vb_mod_runtime_launcher_provider_c(void);
+/* Session selections use the same catalog/validation as offline Play, without
+ * replacing the player's saved choices or copying owner-supplied resources. */
+const struct RecompNetplayModHooks* vb_mod_runtime_netplay_hooks_c(void);
+void vb_mod_runtime_begin_netplay_c(void);
+void vb_mod_runtime_end_netplay_c(void);
 const char* vb_mod_runtime_last_error_c(void);
 
 /*

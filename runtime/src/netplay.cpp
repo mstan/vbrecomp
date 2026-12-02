@@ -5,6 +5,7 @@
 #include "machine.h"
 #include "ring_frame.h"
 #include "host.h"
+#include "mod_runtime.h"
 #include "vb_crc32.h"
 #include "v810_interpreter.h"
 #include <atomic>
@@ -118,6 +119,11 @@ int connect_online(void* context) {
         recomp_netplay_host_set_runtime_error("This build supports LAN and Direct IP. Online rooms require ICE support.");return -1;
     }
     return shared_callbacks->connect(context);
+}
+int leave_lobby(void* context) {
+    const int result=shared_callbacks->leave(context);
+    if(!result)vb_mod_runtime_end_netplay_c();
+    return result;
 }
 const char* ice_wait_message="Waiting for all racers to connect.";
 int request_start(void* context,const RecompLauncherCSettings* settings) {
@@ -442,6 +448,7 @@ int vb_netplay_auto_launch(const char* config_path) {
 }
 void vb_netplay_configure_launcher(RecompLauncherCGameInfo* game) {
 #if VB_RUNTIME_HAVE_NETPLAY && defined(RECOMP_LAUNCHER)
+    vb_mod_runtime_end_netplay_c();
     if(vb_game_host_netplay_players()<2)return;
     if(!shared_callbacks) {
         char version[32];std::snprintf(version,sizeof(version),"vb-vs1-%.20s",vb_state_build_id());lobby_version=version;
@@ -452,6 +459,7 @@ void vb_netplay_configure_launcher(RecompLauncherCGameInfo* game) {
         hooks.max_players=hooks.netplay_max_players=int(vb_game_host_netplay_players());hooks.input_player=0;
         hooks.lan_max_players=int(vb_game_host_netplay_players());
         hooks.slot_policy=RECOMP_NETPLAY_SLOTS_HOST_FIRST;hooks.fill_match_caps=fill_caps;
+        hooks.mods=vb_mod_runtime_netplay_hooks_c();
         hooks.auto_ready_guests=1;hooks.rematch_set_ready=1;
         if(recomp_netplay_host_init(&hooks))return;
         shared_callbacks=recomp_netplay_host_callbacks();lobby_callbacks=*shared_callbacks;
@@ -459,6 +467,7 @@ void vb_netplay_configure_launcher(RecompLauncherCGameInfo* game) {
         lobby_callbacks.allow_spectators_get=nullptr;lobby_callbacks.allow_spectators_set=nullptr;
         lobby_callbacks.automatch_available=no_spectators;lobby_callbacks.rollback_get=yes_rollback;lobby_callbacks.rollback_set=nullptr;
         lobby_callbacks.connect=connect_online;
+        lobby_callbacks.leave=leave_lobby;
         lobby_callbacks.request_start=request_start;
         // Current online rooms use host ICE; LAN/Direct IP use local UDP.
         // Keep the room controls consistent with the server's actual path.
@@ -503,6 +512,7 @@ int vb_netplay_apply_launch(const RecompLauncherCNetplayLaunch* launch) {
     // Keep ownership through ROM/window startup; session adoption is all-or-none.
     if(ice_transport && !take_launch_ice(launch)){error="Waiting-room ICE agents are incomplete or have invalid seats";return 0;}
     if(!ice_transport)discard_pending_ice();
+    vb_mod_runtime_begin_netplay_c();
     enabled=from_lobby=native_setup=true;return 1;
 #else
 #if defined(RECOMP_LAUNCHER)
