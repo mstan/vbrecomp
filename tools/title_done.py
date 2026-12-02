@@ -14,8 +14,9 @@ import re
 import subprocess
 
 ENGINE = Path(__file__).resolve().parents[1]
-# Accepted M3 runtime, shared packaging/consolidation and HLE-default changes.
-REQUIRED_ENGINE_REVISION = '8f6319b9b6be7c226b9ea2954a619e49e32df8e8'
+# M3 consolidation/HLE changes, including title-neutral shared utilities.
+# Advance only for required consolidation fixes, never for unrelated tip moves.
+REQUIRED_ENGINE_REVISION = 'de44faa3d1999e3218d7d62aeb09bf6405cb878e'
 PRIVATE_TOOLS = re.compile(r'^tools/(?:build(?:\.ps1|-linux\.sh|-macos\.sh|_mods\.py)|'
                            r'mod_packages\.py|package[^/]*|validate[^/]*|qualify[^/]*|'
                            r'play\.ps1|python\.ps1|capture_runtime[^/]*)$')
