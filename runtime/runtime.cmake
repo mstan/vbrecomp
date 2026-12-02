@@ -61,11 +61,6 @@ function(vb_add_runtime_target TARGET)
         ${VB_RUNTIME_DIR}/src/v810_interpreter.c
         ${VB_RUNTIME_DIR}/src/v810_extended.c
         ${VB_RUNTIME_DIR}/src/vip.c
-        # VIP draw-timing phase event ring (Axis-5a phase gate; always-on,
-        # observability-only — does not touch emulation).
-        ${VB_RUNTIME_DIR}/src/vip_phase.c
-        # Per-game-frame WRAM fingerprint ring (Axis-6 whole-session fidelity).
-        ${VB_RUNTIME_DIR}/src/wram_hash.c
         # Runtime graphics-capture + override experiment (opt-in, default OFF;
         # byte-identical with VBRECOMP_CAPTURE / VBRECOMP_OVERRIDES unset).
         ${VB_RUNTIME_DIR}/src/vip_capture.c
@@ -86,19 +81,18 @@ function(vb_add_runtime_target TARGET)
         ${VB_RUNTIME_DIR}/src/timer.c
         ${VB_RUNTIME_DIR}/src/png_write.c
         ${VB_RUNTIME_DIR}/src/headless_capture.cpp
-        ${VB_RUNTIME_DIR}/src/ring_frame.c
-        # Always-on rings in every build, release included: the 1M-entry
-        # write-trace ring (wtrace) and the 256K function-entry ring (fntrace).
-        ${VB_RUNTIME_DIR}/src/wtrace.c
-        ${VB_RUNTIME_DIR}/src/fntrace.c
         ${VB_RUNTIME_DIR}/src/stub_abort.c
         ${VB_RUNTIME_DIR}/src/watchdog.cpp
     )
 
-    # VBRECOMP_DEBUG_TOOLS (option in vbrecomp/CMakeLists.txt) selects the TCP
-    # debug server and the opt-in CPU-hook recorder. The production build
-    # (tools/build_game.ps1 -Production) sets it OFF and compiles
-    # debug_server_off.c: no listener, no external pause. The rings above stay.
+    # Debug rings are absent from player builds, shared across every title.
+    if(VB_DEBUG_RINGS_ACTIVE)
+        list(APPEND _runtime_sources ${VB_RUNTIME_DIR}/src/ring_frame.c
+            ${VB_RUNTIME_DIR}/src/wtrace.c ${VB_RUNTIME_DIR}/src/fntrace.c
+            ${VB_RUNTIME_DIR}/src/vip_phase.c ${VB_RUNTIME_DIR}/src/wram_hash.c)
+    else()
+        list(APPEND _runtime_sources ${VB_RUNTIME_DIR}/src/trace_off.c)
+    endif()
     if(VBRECOMP_DEBUG_TOOLS)
         list(APPEND _runtime_sources
             ${VB_RUNTIME_DIR}/src/debug_server.c

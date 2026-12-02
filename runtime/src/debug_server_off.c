@@ -4,9 +4,9 @@
  *
  * Compiled instead of debug_server.c (and the opt-in cpuhook.c). It opens no
  * socket: vb_debug_server_start() returns 0 without listening, polling never
- * requests a quit, and the session is never paused from outside. The
- * always-on rings (wtrace.c, fntrace.c, ring_frame.c, wram_hash.c) are
- * compiled in every build, release included; only their TCP reader is absent.
+ * requests a quit, and the session is never paused from outside. Debug rings
+ * are selected separately by VBRECOMP_DEBUG_RINGS: development/debug builds
+ * retain them, while player builds omit both rings and the TCP listener.
  *
  * Signatures mirror debug_server.h exactly.
  */

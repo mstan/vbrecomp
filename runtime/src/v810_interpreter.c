@@ -341,6 +341,9 @@ void vb_interpreter_run_generic(CPUState* c, uint64_t return_pc) {
  * loudly in the bus with the fetch address. */
 void vb_interpreter_fallback(CPUState* c) {
     if (!c->step_budget || c->cycles>=c->cycle_deadline) { c->yielded=1; return; }
+#if defined(VB_QA_STOP_ON_MISS)
+    vb_stub_abort_simple("QA build: native dispatch miss", c->pc);
+#endif
     uint32_t pc=c->pc;
     uint64_t before=vb_execution.interpreted;
     vb_interpreter_step(c);

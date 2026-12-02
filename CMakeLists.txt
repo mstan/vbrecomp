@@ -10,10 +10,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
-# Always-on ring buffer rule (per ~/.claude/CLAUDE.md) is a hard requirement:
-# every build records the rings, release included. This option only selects
-# the TCP debug server (and the opt-in CPU hook); production sets it OFF.
-option(VBRECOMP_DEBUG_TOOLS "Build the runtime with the TCP debug server" ON)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/VbBuildProfile.cmake")
 option(VBRECOMP_CPUHOOK "Record per-instruction CPU state for oracle comparisons" OFF)
 option(VBRECOMP_NATIVE_READS "Use qualified direct ordinary-memory reads" ON)
 option(VBRECOMP_NATIVE_WRITES "Specialize ordinary stores while retaining all write observations" ON)

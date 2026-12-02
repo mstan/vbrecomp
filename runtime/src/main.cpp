@@ -117,6 +117,11 @@ static void print_help(const char* argv0) {
         "  --measure-runtime N  Run N uncapped frames with SDL render/present/audio.\n"
         "  --benchmark-route PATH  Decimal frame-count and pad-mask per line.\n"
         "  --state-file PATH  F5 quick save / F6 quick load; F7 slot browser.\n"
+        "  --load-state PATH  Restore a same-build snapshot; exit if it is refused.\n"
+        "  --load-state-if-compatible PATH  Restore when valid for this build/mods;\n"
+        "                   otherwise keep the normal cold start.\n"
+        "  --save-state-on-exit PATH  Save a snapshot on clean exit, after any\n"
+        "                   requested finite frame workload completes.\n"
         "  --rewind-frames N  Keep 2..512 local snapshots; F8 opens rewind.\n"
         "  --rewind-interval N  Frames per snapshot (1..60; CLI depth defaults 1).\n"
         "  --paused         Start paused (requires debug tools).\n"
@@ -560,6 +565,11 @@ static void vb_sdl_audio_cb(void* /*ud*/, Uint8* stream, int len) {
 /* Exit report for the counted interpreter fallback. Each miss entry is the PC
  * where generated code had no route (or a withdrawn one): a coverage lead. */
 static void print_fallback_report() {
+    std::printf("vb-runtime: paths build=%s execution=%s native_entries=%llu native_instructions=%llu interpreted=%llu\n",
+        VBRECOMP_BUILD_PROFILE, VBRECOMP_EXECUTION_PROFILE,
+        (unsigned long long)vb_execution.native_entries,
+        (unsigned long long)vb_execution.native_instructions,
+        (unsigned long long)vb_execution.interpreted);
     std::vector<VbFallbackMiss> misses;
     for(unsigned slot=0;slot<VB_FALLBACK_MISS_CAPACITY;++slot) {
         VbFallbackMiss row;
@@ -603,7 +613,13 @@ int main(int argc, char** argv) {
     for(auto& value:utf8_args)utf8_argv.push_back(value.data());
     utf8_argv.push_back(nullptr);argc=wide_count;argv=utf8_argv.data();
 #endif
+#if defined(VB_DEFAULT_INTERPRETER)
+    vb_execution.mode=VB_EXEC_INTERPRETER;
+#else
     vb_execution.mode=VB_EXEC_HYBRID;
+#endif
+    std::printf("vb-runtime: build=%s execution=%s rings=%d; counted interpreter fallback linked\n",
+        VBRECOMP_BUILD_PROFILE, VBRECOMP_EXECUTION_PROFILE, VB_TRACE_RECORDING);
     int port = VB_DEFAULT_DEBUG_PORT;
     bool hidden_window=false;
     const char* rom_path = nullptr;
@@ -628,6 +644,8 @@ int main(int argc, char** argv) {
     capture_cfg.from = -1; capture_cfg.to = -1; capture_cfg.every = 1;
     bool capture_mode = false;
     const char* load_state_path = nullptr;
+    bool load_state_if_compatible = false;
+    const char* save_state_on_exit_path = nullptr;
     uint32_t last_captured_frame = 0;
 
 
@@ -651,8 +669,20 @@ int main(int argc, char** argv) {
             rom_path = argv[++i];
         } else if (a == "--execution" && i + 1 < argc) {
             std::string mode=argv[++i];
-            if(mode=="hybrid") vb_execution.mode=VB_EXEC_HYBRID;
-            else if(mode=="interpreter") vb_execution.mode=VB_EXEC_INTERPRETER;
+            if(mode=="hybrid") {
+#if defined(VB_DEFAULT_INTERPRETER)
+                std::puts("The LLE reference build uses the interpreter."); return 2;
+#else
+                vb_execution.mode=VB_EXEC_HYBRID;
+#endif
+            }
+            else if(mode=="interpreter") {
+#if defined(VB_DEFAULT_INTERPRETER)
+                vb_execution.mode=VB_EXEC_INTERPRETER;
+#else
+                std::puts("Use the named LLE build for interpreter execution."); return 2;
+#endif
+            }
             else if(mode=="native") {
                 std::puts("--execution native was removed: dispatch misses always run on the counted "
                           "interpreter fallback (see the exit report).");
@@ -694,8 +724,11 @@ int main(int argc, char** argv) {
                 measure_window_height < 128 || measure_window_height > 8192) {
                 std::fputs("--measure-window requires WIDTHxHEIGHT in 128..8192\n", stderr); return 2;
             }
-        } else if (a == "--load-state" && i + 1 < argc) {
+        } else if ((a == "--load-state" || a == "--load-state-if-compatible") && i + 1 < argc) {
+            load_state_if_compatible = a == "--load-state-if-compatible";
             load_state_path = argv[++i];
+        } else if (a == "--save-state-on-exit" && i + 1 < argc) {
+            save_state_on_exit_path = argv[++i];
         } else if (a == "--state-file" && i + 1 < argc) {
             state_file = argv[++i];
         } else if (a == "--rewind-frames" && i + 1 < argc) {
@@ -1156,7 +1189,8 @@ int main(int argc, char** argv) {
         const int loaded = vb_state_load_file(load_state_path);
         std::fprintf(stderr, "vb-runtime: load state %s: %s\n", load_state_path,
                      loaded != 0 ? "loaded" : vb_state_error());
-        if (!loaded) { if(capture_mode)vb_capture_finish(); return 3; }
+        if (!loaded && !load_state_if_compatible) { if(capture_mode)vb_capture_finish(); return 3; }
+        if (!loaded) std::fputs("vb-runtime: keeping the cold start with the selected mods.\n", stderr);
     }
     VbStateCaptureCosts initial_capture_costs{};
     vb_state_capture_costs(&initial_capture_costs);
@@ -1639,6 +1673,19 @@ int main(int argc, char** argv) {
         }
     }
     vb_watchdog_stop();
+    bool exit_state_ok = true;
+    if (save_state_on_exit_path && !return_to_launcher) {
+        const uint32_t target = frame_limit ? frame_limit : benchmark_frames;
+        if (target && cpu.frame < target) {
+            std::fprintf(stderr, "vb-runtime: cannot save exit state %s: finite workload stopped at frame %u before %u\n",
+                         save_state_on_exit_path, cpu.frame, target);
+            exit_state_ok = false;
+        } else {
+            exit_state_ok = vb_state_save_file(save_state_on_exit_path) != 0;
+            std::fprintf(stderr, "vb-runtime: save state on exit %s: %s\n", save_state_on_exit_path,
+                         exit_state_ok ? "saved" : vb_state_error());
+        }
+    }
     vb_netplay_stop();
     vb_state_shutdown();
     vb_state_ui_shutdown();
@@ -1667,6 +1714,7 @@ int main(int argc, char** argv) {
     vb_ring_frame_shutdown();
     vb_wtrace_shutdown();
     vb_fntrace_shutdown();
+    if (!exit_state_ok) return 10;
     if(!save_ok)return 6;
     if(!return_to_launcher)return network_exit;
     if(!vb_host_end_multiplayer_sram(true)){std::puts(vb_host_error().c_str());return 6;}
