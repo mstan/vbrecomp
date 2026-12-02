@@ -15,7 +15,7 @@ Independent cosimulation, deterministic TCP control, trace comparison and
 save persistence are described in [development parity](docs/PARITY.md).
 
 This repo holds the **framework**: the Python recompiler, the C/C++
-runtime skeleton, the TCP debug server, the always-on ring buffers
+runtime skeleton, the developer TCP server and debug ring buffers
 (wtrace / fntrace / frame ring), the VIP / VSU / IRQ / timer hardware
 simulation, and the Beetle VB libretro-driven oracle binary. It does
 NOT contain any game ROM or game-specific generated C.
@@ -26,9 +26,9 @@ VIP emulation. See [mod packages and custom renderers](docs/MODS.md).
 
 To build a runnable cart, this framework is consumed by a per-game
 "recomp" repo — e.g. [`MarioTennisVirtualBoyRecomp`](https://github.com/mstan/MarioTennisVirtualBoyRecomp).
-The per-game repo lays this repo down as a `vbrecomp/` subdirectory,
-drops the cart ROM under its own `roms/`, runs the recompiler to emit
-`generated/<game>_*.c`, and links it into vb-runtime.
+The title pins this engine as `vbrecomp/` and supplies metadata and game hooks.
+The [shared build driver](docs/TITLE_BUILD.md) accepts the original cartridge
+wherever the player keeps it and generates code inside the build tree.
 
 ## Repo layout
 
@@ -49,12 +49,10 @@ per-game repo, all gitignored at that level):
 
 ```
 roms/                The cart ROM. © the cart publisher; never committed.
-generated/           Recompiler output. Derivative of the cart ROM —
-                     regenerate locally, never commit.
+build/generated/     Recompiler output; regenerate locally, never commit.
 beetle-vb/           Clean upstream clone of mednafen-vb-libretro.
-                     Local changes (if any) live as project-side .patch
-                     files applied at cmake-configure time, NEVER as
-                     commits inside this submodule.
+                     Any dependency changes belong on an owned fork,
+                     pinned by commit; builds never patch a working tree.
 build/               CMake build dir.
 ```
 
@@ -81,10 +79,12 @@ python tools/_ping.py --port 4390
 
 A bare `cmake -S . -B build` is a development configuration: `VBRECOMP_DEBUG_TOOLS=ON`
 (TCP debug server plus the always-on wtrace/fntrace rings), `VBRECOMP_CPUHOOK=OFF`,
-and build type Debug on single-config generators. The production build passes
-`-DCMAKE_BUILD_TYPE=Release -DVBRECOMP_DEBUG_TOOLS=OFF -DVBRECOMP_CPUHOOK=OFF`
-(no TCP server; the always-on rings still record); the per-game `tools/build_game.ps1` does this with
-`-Production` and otherwise passes `ON` for both.
+and build type Debug on single-config generators. The shared driver defaults
+to quick player builds with no TCP server or debug rings; `--development`
+enables both for review controls. CPU-hook recording remains off.
+`--profile release` selects optimized player builds. Packaging builds that
+profile and refuses quick trees. HLE is the default, with named `lle` and
+`qa-stop` build selections. See [title builds](docs/TITLE_BUILD.md).
 
 The commands above produce a generic `vb-runtime` linked against `no_game_linked.c`.
 Pass `--rom <cartridge>` to execute entirely through the counted interpreter

@@ -560,6 +560,11 @@ static void vb_sdl_audio_cb(void* /*ud*/, Uint8* stream, int len) {
 /* Exit report for the counted interpreter fallback. Each miss entry is the PC
  * where generated code had no route (or a withdrawn one): a coverage lead. */
 static void print_fallback_report() {
+    std::printf("vb-runtime: paths build=%s execution=%s native_entries=%llu native_instructions=%llu interpreted=%llu\n",
+        VBRECOMP_BUILD_PROFILE, VBRECOMP_EXECUTION_PROFILE,
+        (unsigned long long)vb_execution.native_entries,
+        (unsigned long long)vb_execution.native_instructions,
+        (unsigned long long)vb_execution.interpreted);
     std::vector<VbFallbackMiss> misses;
     for(unsigned slot=0;slot<VB_FALLBACK_MISS_CAPACITY;++slot) {
         VbFallbackMiss row;
@@ -603,7 +608,13 @@ int main(int argc, char** argv) {
     for(auto& value:utf8_args)utf8_argv.push_back(value.data());
     utf8_argv.push_back(nullptr);argc=wide_count;argv=utf8_argv.data();
 #endif
+#if defined(VB_DEFAULT_INTERPRETER)
+    vb_execution.mode=VB_EXEC_INTERPRETER;
+#else
     vb_execution.mode=VB_EXEC_HYBRID;
+#endif
+    std::printf("vb-runtime: build=%s execution=%s rings=%d; counted interpreter fallback linked\n",
+        VBRECOMP_BUILD_PROFILE, VBRECOMP_EXECUTION_PROFILE, VB_TRACE_RECORDING);
     int port = VB_DEFAULT_DEBUG_PORT;
     bool hidden_window=false;
     const char* rom_path = nullptr;
@@ -651,8 +662,20 @@ int main(int argc, char** argv) {
             rom_path = argv[++i];
         } else if (a == "--execution" && i + 1 < argc) {
             std::string mode=argv[++i];
-            if(mode=="hybrid") vb_execution.mode=VB_EXEC_HYBRID;
-            else if(mode=="interpreter") vb_execution.mode=VB_EXEC_INTERPRETER;
+            if(mode=="hybrid") {
+#if defined(VB_DEFAULT_INTERPRETER)
+                std::puts("The LLE reference build uses the interpreter."); return 2;
+#else
+                vb_execution.mode=VB_EXEC_HYBRID;
+#endif
+            }
+            else if(mode=="interpreter") {
+#if defined(VB_DEFAULT_INTERPRETER)
+                vb_execution.mode=VB_EXEC_INTERPRETER;
+#else
+                std::puts("Use the named LLE build for interpreter execution."); return 2;
+#endif
+            }
             else if(mode=="native") {
                 std::puts("--execution native was removed: dispatch misses always run on the counted "
                           "interpreter fallback (see the exit report).");

@@ -8,6 +8,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/runtime.cmake")
 # -DVBRECOMP_GAME=marios_tennis at configure-time to link the
 # generated dispatch from generated/ instead.
 set(VBRECOMP_GAME "" CACHE STRING "Generated module name; empty selects the generic interpreter host.")
+set(VBRECOMP_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated" CACHE PATH "Generated cartridge code in the build tree")
 
 if(VBRECOMP_GAME STREQUAL "")
     vb_add_runtime_target(vb-runtime
@@ -21,7 +22,7 @@ else()
     vb_add_runtime_target(vb-runtime
         DEBUG_PORT 4390
         WINDOW_TITLE "vbrecomp - runtime"
-        GENERATED_DIR "${CMAKE_SOURCE_DIR}/generated"
+        GENERATED_DIR "${VBRECOMP_GENERATED_DIR}"
         GENERATED_MODULE "${VBRECOMP_GAME}"
     )
 endif()

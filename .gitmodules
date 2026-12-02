@@ -3,7 +3,7 @@
 	url = https://github.com/RetroPortingToolKit/rbengine.git
 [submodule "lib/recomp-net"]
 	path = lib/recomp-net
-	url = https://github.com/TechnicallyComputers/recomp-net.git
+	url = https://github.com/RetroPortingToolKit/recomp-net.git
 [submodule "external/shared-cores/recomp-mod-core"]
 	path = external/shared-cores/recomp-mod-core
 	url = https://github.com/mstan/recomp-mod-core.git

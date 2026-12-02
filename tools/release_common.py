@@ -21,6 +21,12 @@ def git(path, *command, executable='git'):
 
 def validate_cache(cache, flags=(), paths=()):
     entries = dict(re.findall(r'^([^#/\s:][^:\r\n=]*):[^=\r\n]+=(.*)$', cache, re.MULTILINE))
+    if entries.get('VBRECOMP_BUILD_PROFILE') != 'release':
+        raise SystemExit('Packaging requires the optimized release profile; quick builds are for local review only')
+    if entries.get('VBRECOMP_EXECUTION_PROFILE') != 'hle' or entries.get('VBRECOMP_DEBUG_TOOLS') != 'OFF':
+        raise SystemExit('Packaging requires the HLE player build with developer tools OFF')
+    if entries.get('VBRECOMP_DEBUG_RINGS') not in ('AUTO', 'OFF'):
+        raise SystemExit('Player packages cannot contain debug rings')
     for key, expected in [('CMAKE_BUILD_TYPE', 'Release'), *flags]:
         if entries.get(key) != expected:
             raise SystemExit(f'Expected release configuration {key}={expected}')
@@ -78,7 +84,10 @@ def copy_dll_closure(exe, stage, toolchain, extra_roots=()):
                               if (Path(folder) / name).is_file()), None)
             if candidate:
                 copied.add(key)
-                shutil.copy2(candidate, stage / name)
+                destination = stage / name
+                if candidate.resolve() != destination.resolve() and (
+                        not destination.is_file() or sha(candidate) != sha(destination)):
+                    shutil.copy2(candidate, destination)
                 queue.append(candidate)
             elif not (Path(os.environ.get('SystemRoot', 'C:/Windows')) / 'System32' / name).is_file() and not key.startswith(('api-ms-', 'ext-ms-')):
                 raise SystemExit(f'Unresolved dependency: {name}')

@@ -58,7 +58,7 @@ void vb_branch_rules_reset(void);
 void vb_branch_rules_enable(int enabled);
 int vb_branch_rule_get(unsigned index, VbBranchRule* result);
 int vb_branch_predicate_lookup(const CPUState* cpu, uint32_t pc, uint16_t word, int original);
-#ifdef VB_BRANCH_OVERRIDES
+#if defined(VB_BRANCH_OVERRIDES) && defined(VBRECOMP_DEBUG_TOOLS)
 #define VB_BRANCH_PREDICATE(cpu,pc,word,original) (vb_branch_rules_enabled && vb_branch_rule_count ? vb_branch_predicate_lookup(cpu,pc,word,original) : (original))
 #else
 #define VB_BRANCH_PREDICATE(cpu,pc,word,original) (original)
