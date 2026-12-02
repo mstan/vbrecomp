@@ -4,6 +4,8 @@
 Fetch the engine/UI/title defaults first. Run this on merged defaults for final
 close-out. Runtime starts, individual owner results and package checks remain
 separate evidence. One GitHub request per title identifies allowed PR branches.
+Engine pins must contain the required M3 consolidation revision and belong to
+the engine default lineage; later unrelated commits do not require a new pin.
 """
 import argparse
 import json
@@ -12,6 +14,8 @@ import re
 import subprocess
 
 ENGINE = Path(__file__).resolve().parents[1]
+# Accepted M3 runtime, shared packaging/consolidation and HLE-default changes.
+REQUIRED_ENGINE_REVISION = '8f6319b9b6be7c226b9ea2954a619e49e32df8e8'
 PRIVATE_TOOLS = re.compile(r'^tools/(?:build(?:\.ps1|-linux\.sh|-macos\.sh|_mods\.py)|'
                            r'mod_packages\.py|package[^/]*|validate[^/]*|qualify[^/]*|'
                            r'play\.ps1|python\.ps1|capture_runtime[^/]*)$')
@@ -60,7 +64,7 @@ def check(root, args):
         'clean_source': not git(root, 'status', '--porcelain'),
         'branches': not extras,
         'engine_pin': ancestor(args.engine, engine_pin, args.engine_ref),
-        'current_engine': engine_pin == git(args.engine, 'rev-parse', args.engine_ref),
+        'required_engine': ancestor(args.engine, REQUIRED_ENGINE_REVISION, engine_pin),
         'ui_pin': ancestor(ui, ui_pin, args.ui_ref),
         'thin_build': len(re.findall(r'^\s*vb_add_game\(', cmake, re.M)) == 1 and not
             re.search(r'add_subdirectory|target_compile|set_property|RECOMP_UI_ENABLE_MODS', cmake),
@@ -73,7 +77,8 @@ def check(root, args):
         'no_pin_mirrors': not any(name.endswith('.pin') for name in files),
     }
     return {'title': data['title'], 'commit': git(root, 'rev-parse', 'HEAD'),
-            'engine': engine_pin, 'ui': ui_pin, 'checks': checks,
+            'engine': engine_pin, 'minimum_engine_revision': REQUIRED_ENGINE_REVISION,
+            'ui': ui_pin, 'checks': checks,
             'findings': {'branches': extras, 'private_tools': private,
                          'private_presentation': legacy_mods, 'generated': generated}}
 
@@ -82,7 +87,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('titles', nargs='+', type=Path)
     parser.add_argument('--engine', type=Path, default=ENGINE)
-    parser.add_argument('--engine-ref', default='origin/master')
+    parser.add_argument('--engine-ref', default='origin/master',
+                        help='engine default-lineage ref; title pins need not equal its tip')
     parser.add_argument('--ui', type=Path)
     parser.add_argument('--ui-ref', default='origin/master')
     parser.add_argument('--out', type=Path)
@@ -91,6 +97,7 @@ def main():
     text = json.dumps(results, indent=2) + '\n'
     if args.out:
         args.out.write_text(text, encoding='utf-8')
+    print('Minimum required engine revision: ' + REQUIRED_ENGINE_REVISION)
     for result in results:
         failed = [key for key, value in result['checks'].items() if not value]
         print(result['title'] + ': ' + ('PASS' if not failed else 'OPEN: ' + ', '.join(failed)))
