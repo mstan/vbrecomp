@@ -57,8 +57,6 @@ def main():
         configure.append('-D' + data['ui_option'] + '=' + ('OFF' if args.no_ui else 'ON'))
     if data.get('rom_option'):
         configure.append('-D' + data['rom_option'] + '=' + str(rom))
-    if data.get('fast_build_option'):
-        configure.append('-D' + data['fast_build_option'] + '=OFF')
     if platform.system() == 'Windows':
         toolchain = (args.toolchain or Path('C:/msys64/mingw64/bin')).resolve(strict=True)
         environment['PATH'] = str(toolchain) + os.pathsep + environment['PATH']
