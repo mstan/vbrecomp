@@ -24,7 +24,7 @@ uint word(uint at){at&=65535u;return texelFetch(source_plane,ivec3(int(at&255u),
 uint chr(uint at){return texelFetch(source_plane,ivec3(int(at&255u),256+int(at>>8u),item.w),0).r;}
 uint meta(int at){return texelFetch(source_plane,ivec3(at,320,item.w),0).r;}
 int sign_bits(uint n,uint bits){uint b=1u<<(bits-1u);return int((n&((1u<<bits)-1u))^b)-int(b);}
-int half(uint at){return sign_bits(word(at),16u);}
+int signed_halfword(uint at){return sign_bits(word(at),16u);}
 int floor_div(int n,int d){return n>=0?n/d:-((-n+d-1)/d);}
 void main() {
     ivec2 local=ivec2(gl_FragCoord.xy),p=tile_origin+local/scale;
@@ -52,7 +52,7 @@ void main() {
             bool over=(w0&128u)!=0u;cell=word(word(at+10u));
             if(kind==2) {
                 uint param=(word(at+9u)&65520u)+8u*ry;
-                int mx=half(param),mp=half(param+1u),my=half(param+2u),dx=half(param+3u),dy=half(param+4u);
+                int mx=signed_halfword(param),mp=signed_halfword(param+1u),my=signed_halfword(param+2u),dx=signed_halfword(param+3u),dy=signed_halfword(param+4u);
                 int shift=mp>=0&&eye!=0?mp:mp<0&&eye==0?-mp:0;
                 // Split native integer and subpixel phases: bounded products at64x.
                 int phase=local.x%scale;
@@ -65,7 +65,7 @@ void main() {
             } else {
                 int mp=sign_bits(word(at+5u),9u);
                 int sx=sign_bits(word(at+4u)+uint(eye!=0?mp:-mp),16u);
-                if(kind==1)sx=sign_bits(uint(sx+half((word(at+9u)&65520u)+((ry*2u)|uint(eye)))),16u);
+                if(kind==1)sx=sign_bits(uint(sx+signed_halfword((word(at+9u)&65520u)+((ry*2u)|uint(eye)))),16u);
                 xx=uint(sx+p.x-gx)&(over?8191u:xs-1u);
                 yy=((word(at+6u)+ry)&65535u)&(over?8191u:ys-1u);
                 if(xx<xs && yy<ys)cell=word(base|((xx<<3u)&~4095u)|(((yy<<3u)&~4095u)<<scx)|((xx>>3u)&63u)|(((yy>>3u)&63u)*64u));
