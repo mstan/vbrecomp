@@ -1,4 +1,4 @@
-"""Release mechanics; game wrappers retain payload, defaults and license policy."""
+"""Shared release mechanics, dependency notices and archive integrity."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -94,7 +94,7 @@ def copy_dll_closure(exe, stage, toolchain, extra_roots=()):
     return {path.name: sha(path) for path in sorted(stage.glob('*.dll'))}
 
 
-def dependency_notices(framework, stage, executable='git'):
+def dependency_notices(framework, stage, executable='git', ui=None):
     """Inventory exact registered dependencies and ship their license notices."""
     framework, stage = Path(framework), Path(stage)
     licenses = stage / 'licenses'
@@ -136,6 +136,31 @@ def dependency_notices(framework, stage, executable='git'):
                               'notices': notice_hashes})
             visit(tree, name + '/')
     visit(framework)
+    shared_notices = framework / 'assets/licenses'
+    for notice in sorted(shared_notices.rglob('*')):
+        if notice.is_file():
+            destination = licenses / notice.relative_to(shared_notices)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(notice, destination)
+    for relative in ('runtime/licenses/snes-mod-runtime.txt', 'runtime/external/SDL2/COPYING.txt'):
+        notice = framework / relative
+        if not notice.is_file():
+            raise SystemExit('Missing runtime license notice: ' + relative)
+        destination = licenses / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(notice, destination)
+    for notice in framework.iterdir():
+        if notice.is_file() and notice.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE')):
+            shutil.copy2(notice, licenses / ('engine-' + notice.name))
+    if ui is not None:
+        ui = Path(ui)
+        for folder in (ui, ui / 'assets/common/fonts'):
+            for notice in folder.iterdir():
+                if notice.is_file() and (notice.suffix.lower() == '.txt' or
+                        notice.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE', 'OFL'))):
+                    destination = licenses / 'recomp-ui' / notice.name
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(notice, destination)
     (stage / 'dependency-sources.json').write_text(json.dumps(inventory, indent=2) + '\n')
     return inventory
 

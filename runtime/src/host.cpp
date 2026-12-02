@@ -5,6 +5,7 @@
 #include "memory.h"
 #include "savestate.h"
 #include "netplay.h"
+#include "crash_trace.h"
 #include <chrono>
 #include <algorithm>
 #include <filesystem>
@@ -157,6 +158,7 @@ int vb_host_prepare(const char* executable, const char*& rom, bool headless) {
 #endif
     if (config_path.empty()) config_path = base / "vbrecomp.cfg";
     config_path = fs::absolute(config_path);
+    vb_crash_trace_configure(config_path.u8string().c_str());
     if (sram_path.empty()) {
         // An unidentified host has no safe per-cartridge default save name.
         if (headless || !VB_GAME_ID[0]) sram_disabled=true;

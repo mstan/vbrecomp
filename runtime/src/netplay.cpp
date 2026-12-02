@@ -114,6 +114,16 @@ bool take_launch_ice(const RecompLauncherCNetplayLaunch* launch) {
 }
 int no_spectators(void*){return 0;}
 int yes_rollback(void*){return 1;}
+int create_room(void* context, const char* name, char* endpoint,
+                const char* password, const RecompLauncherCSettings* settings,
+                int lan_only, int max_slots) {
+    if (!vb_mod_runtime_save_choices_c()) {
+        recomp_netplay_host_set_runtime_error(vb_mod_runtime_last_error_c());
+        return -1;
+    }
+    return shared_callbacks->create(context, name, endpoint, password, settings,
+                                    lan_only, max_slots);
+}
 int connect_online(void* context) {
     if(!rnet_host_ice_available()) {
         recomp_netplay_host_set_runtime_error("This build supports LAN and Direct IP. Online rooms require ICE support.");return -1;
@@ -351,7 +361,7 @@ int vb_netplay_auto_launch(const char* config_path) {
             }
         }
     } else if(!from_lobby && auto_role==1) {
-        if(callbacks->create(callbacks->ctx,"Zero Racers VS",endpoint,"",&settings,1,auto_capacity?auto_capacity:players)) {
+        if(callbacks->create(callbacks->ctx,VB_GAME_TITLE,endpoint,"",&settings,1,auto_capacity?auto_capacity:players)) {
             error="Cannot create shared LAN room";return 0;
         }
     } else if(!from_lobby) {
@@ -451,7 +461,7 @@ void vb_netplay_configure_launcher(RecompLauncherCGameInfo* game) {
     vb_mod_runtime_end_netplay_c();
     if(vb_game_host_netplay_players()<2)return;
     if(!shared_callbacks) {
-        char version[32];std::snprintf(version,sizeof(version),"vb-vs1-%.20s",vb_state_build_id());lobby_version=version;
+        char version[32];std::snprintf(version,sizeof(version),"vb-net1-%.20s",vb_state_build_id());lobby_version=version;
         profile_directory=std::filesystem::u8path(game->config_path).parent_path().u8string();
         RecompNetplayHostHooks hooks{};hooks.game_name=VB_GAME_TITLE;hooks.game_version=lobby_version.c_str();
         hooks.content_fingerprint=VB_GAME_SHA256;hooks.default_lobby_name=VB_GAME_TITLE;hooks.platform="vb";
@@ -467,6 +477,7 @@ void vb_netplay_configure_launcher(RecompLauncherCGameInfo* game) {
         lobby_callbacks.allow_spectators_get=nullptr;lobby_callbacks.allow_spectators_set=nullptr;
         lobby_callbacks.automatch_available=no_spectators;lobby_callbacks.rollback_get=yes_rollback;lobby_callbacks.rollback_set=nullptr;
         lobby_callbacks.connect=connect_online;
+        lobby_callbacks.create=create_room;
         lobby_callbacks.leave=leave_lobby;
         lobby_callbacks.request_start=request_start;
         // Current online rooms use host ICE; LAN/Direct IP use local UDP.

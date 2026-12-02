@@ -17,6 +17,7 @@
 #include "netplay.h"
 #include "v810_interpreter.h"
 #include "native_guard.h"
+#include "stub_abort.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -1334,7 +1335,7 @@ static void dispatch_line(char* line) {
         char body[256];snprintf(body,sizeof(body),"{\"ok\":true,\"paused\":%s,\"frame\":%u,\"recording\":%s,\"native\":%llu,\"interpreted\":%llu,\"fallback\":%llu}",vb_debug_server_is_paused()?"true":"false",s_cpu?s_cpu->frame:0,vb_diagnostics_enabled()?"true":"false",(unsigned long long)vb_execution.native_instructions,(unsigned long long)vb_execution.interpreted,(unsigned long long)vb_execution.fallback);send_response(body);
     }
     else if (strcmp(cmd, "device_state") == 0) { char body[16384]; vb_device_response(body,sizeof(body)); send_response(body); }
-    else if (strcmp(cmd, "capabilities") == 0) { send_response("{\"ok\":true,\"protocol\":2,\"commands\":[\"device_state\",\"audio_pcm\",\"audio_shadow_state\",\"breakpoint\",\"capabilities\",\"capture_dump\",\"clear_input\",\"continue\",\"cpuhook\",\"execution_stats\",\"fallback_coverage\",\"branch_rules\",\"set_gpr\",\"pc_set\",\"fntrace_dump\",\"fntrace_reset\",\"fntrace_stats\",\"frame\",\"get_frame\",\"get_registers\",\"history\",\"irq_force\",\"irq_state\",\"memory_map\",\"overrides_state\",\"pad_state\",\"pause\",\"ping\",\"press\",\"psw_set\",\"psw_state\",\"quit\",\"read_ram\",\"recolor_reload\",\"recolor_state\",\"recolor_trace\",\"run_frames\",\"screenshot\",\"set_input\",\"source_dump\",\"step\",\"timer_state\",\"viewport_state\",\"vip_phase\",\"vip_state\",\"watchdog\",\"world_map\",\"world_trace\",\"wram_anchors\",\"wram_hash\",\"write_ram\",\"wtrace_dump\",\"wtrace_reset\",\"wtrace_stats\"],\"max_read_bytes\":65536,\"instruction_control\":true,\"trace_version\":2}"); }
+    else if (strcmp(cmd, "capabilities") == 0) { send_response("{\"ok\":true,\"protocol\":2,\"commands\":[\"device_state\",\"audio_pcm\",\"audio_shadow_state\",\"breakpoint\",\"capabilities\",\"capture_dump\",\"clear_input\",\"continue\",\"cpuhook\",\"execution_stats\",\"fallback_coverage\",\"branch_rules\",\"set_gpr\",\"pc_set\",\"fntrace_dump\",\"fntrace_reset\",\"fntrace_stats\",\"force_crash\",\"frame\",\"get_frame\",\"get_registers\",\"history\",\"irq_force\",\"irq_state\",\"memory_map\",\"overrides_state\",\"pad_state\",\"pause\",\"ping\",\"press\",\"psw_set\",\"psw_state\",\"quit\",\"read_ram\",\"recolor_reload\",\"recolor_state\",\"recolor_trace\",\"run_frames\",\"screenshot\",\"set_input\",\"source_dump\",\"step\",\"timer_state\",\"viewport_state\",\"vip_phase\",\"vip_state\",\"watchdog\",\"world_map\",\"world_trace\",\"wram_anchors\",\"wram_hash\",\"write_ram\",\"wtrace_dump\",\"wtrace_reset\",\"wtrace_stats\"],\"max_read_bytes\":65536,\"instruction_control\":true,\"trace_version\":2}"); }
     else if (strcmp(cmd,"state_ui") == 0) {
         char body[256];snprintf(body,sizeof(body),"{\"ok\":true,\"mode\":%d,\"slot\":%d,\"result\":%d,\"count\":%u,\"selected_frame\":%u,\"snapshots\":%u}",
             vb_state_ui_mode(),vb_state_ui_slot(),vb_state_ui_result(),vb_state_ui_history_count(),vb_state_ui_selected_frame(),vb_rewind_count());send_response(body);
@@ -1349,6 +1350,10 @@ static void dispatch_line(char* line) {
         else send_response("{\"ok\":true}");
     }
     else if (strcmp(cmd, "ping") == 0)         handle_ping(id);
+    else if (strcmp(cmd, "force_crash") == 0) {
+        if(!s_cpu)send_response("{\"ok\":false,\"error\":\"no game is running\"}");
+        else vb_stub_abort_simple("Requested developer crash",s_cpu->pc);
+    }
     else if (strcmp(cmd, "step") == 0) {
         long long count=1;extract_int(line,"\"count\"",&count);
         if(!s_cpu || !vb_debug_server_is_paused() || count<1 || count>1000000 || s_cpu->halted) {

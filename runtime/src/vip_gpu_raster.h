@@ -27,13 +27,15 @@ class VbVipGpuRaster {
     std::unique_ptr<Impl> impl_,legacy_;
     int legacy_timing_=-1;
     SDL_Window* attempted_window_{};bool attempted_{};uint64_t init_failures_{};
+    bool current_frame(int slot,unsigned eyes,VbVipGpuFrame&);
 public:
     VbVipGpuRaster();~VbVipGpuRaster();
     bool initialize(SDL_Window*);
-    bool present_current(SDL_Window*,int slot,bool stereo,unsigned scale,int width,int height,bool vsync=true);
-    bool present(const VbVipGpuFrame&,bool stereo,unsigned scale,int width,int height,bool vsync=true);
+    bool present_current(SDL_Window*,int slot,bool stereo,unsigned scale,int width,int height,bool vsync=true,bool side_by_side=false);
+    bool present(const VbVipGpuFrame&,bool stereo,unsigned scale,int width,int height,bool vsync=true,bool side_by_side=false);
     /* Existing native readback/debug contract: bounded32x32 temporary only. */
     bool readback_native(const VbVipGpuFrame&,int eye,uint32_t* native_argb);
+    bool readback_current(int slot,int eye,uint32_t* native_argb);
     /* Opt-in finite profiling only; borrows a verified SDL OpenGL context. */
     void legacy_begin(SDL_Window*,SDL_Renderer*);
     void legacy_source(uint64_t bytes);

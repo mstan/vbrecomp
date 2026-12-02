@@ -92,7 +92,9 @@ void visit(Stream& s, bool presentation) {
     field(&s, frame_cycles, sizeof(*frame_cycles));
     vb_memory_state_visit(field, &s); vb_irq_state_visit(field, &s);
     vb_timer_state_visit(field, &s); vb_input_state_visit(field, &s);
-    vb_vip_state_visit(field, &s); vb_vsu_state_visit(field, &s);
+    if(presentation)vb_vip_deferred_state_visit(field,&s);
+    else vb_vip_state_visit(field,&s);
+    vb_vsu_state_visit(field, &s);
     vb_vsu_shadow_state_visit(field, &s);
     for(unsigned i=0;i<simulation_extension_count;++i) {
         const auto& e=simulation_extensions[i];
@@ -155,7 +157,7 @@ bool valid() {
         || *frame_cycles != (uint64_t)cpu->frame * 397824u) return false;
     const uint8_t* flags=&cpu->psw_z;
     for(unsigned i=0;i<14;++i) if(flags[i]>1) return false;
-    return vb_vip_state_valid() && vb_vsu_state_valid()
+    return vb_viewport_capture_state_valid() && vb_vip_state_valid() && vb_vsu_state_valid()
         && vb_timer_state_valid() && vb_input_state_valid() && vb_vsu_shadow_state_valid()
         && vb_memory_state_valid() && vb_irq_state_valid();
 }
@@ -232,7 +234,7 @@ static int capture_impl(uint8_t** data, size_t* size, int presentation, bool tru
         std::memset(allocated,0,header_size);
         Stream output{allocated,nullptr,header_size};visit(output,presentation!=0);
         ++capture_costs.allocations;capture_costs.payload_bytes+=count.offset-header_size;
-        std::memcpy(allocated,"VBSTATE1",8);
+        std::memcpy(allocated,"VBSTATE2",8);
         put32(allocated+8,(uint32_t)count.offset);
         put32(allocated+12,(presentation?1u:0u)|(trusted?2u:0u));
         build_hash(allocated+16);std::memcpy(allocated+48,content,32);
@@ -251,7 +253,7 @@ static int capture_pages(vb_history::PagePool& pool,vb_history::Snapshot& result
         Stream count{nullptr,nullptr,header_size};visit(count,true);
         if(count.offset>max_size){error="Snapshot exceeds limit";return 0;}
         std::array<uint8_t,header_size> header{};
-        std::memcpy(header.data(),"VBSTATE1",8);put32(header.data()+8,(uint32_t)count.offset);
+        std::memcpy(header.data(),"VBSTATE2",8);put32(header.data()+8,(uint32_t)count.offset);
         put32(header.data()+12,3u);build_hash(header.data()+16);
         std::memcpy(header.data()+48,content,32);put32(header.data()+84,0x01020304u);
         uint8_t features[32];feature_hash(features);std::memcpy(header.data()+88,features,24);
@@ -274,7 +276,7 @@ static int restore_impl(const uint8_t* data, size_t size, bool trusted, bool kee
     }
     uint8_t build[32];build_hash(build);
     uint8_t features[32];feature_hash(features);
-    if(!cpu || !data || size<header_size || size>max_size || std::memcmp(data,"VBSTATE1",8)
+    if(!cpu || !data || size<header_size || size>max_size || std::memcmp(data,"VBSTATE2",8)
        || get32(data+8)!=size || get32(data+12)!=(trusted?3u:1u) || std::memcmp(data+16,build,32)
        || std::memcmp(data+48,content,32) || get32(data+84)!=0x01020304u
        || std::memcmp(data+88,features,24)

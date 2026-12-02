@@ -15,6 +15,7 @@
 #include <vector>
 extern "C" {
 int vb_vip_display_fb(void){return 0;}
+int vb_vip_raster_active(void){return 1;}
 uint32_t vb_vip_frame_seq(void){return 1;}
 uint32_t vb_vip_raster_bitmap_rows(int){return 0;}
 const uint8_t* vb_vip_raster_bitmap(int,int,uint64_t*){return nullptr;}

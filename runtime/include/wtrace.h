@@ -1,8 +1,9 @@
-/* wtrace.h — always-on per-store ring buffer.
+/* wtrace.h — always-on per-store ring in development/debug builds.
  *
  * Every store executed by the recompiled cart (and every store the bus
  * routes through vb_write8/16/32) is recorded here, unconditionally,
- * from the moment the runtime is initialised. This is the canonical
+ * from the moment the instrumented runtime is initialised. PLAYER builds
+ * compile out recording and allocate no ring. This is the canonical
  * implementation of the "always-on ring buffer" pattern from
  * ~/.claude/CLAUDE.md (global rule): probes QUERY the ring, never ARM
  * a capture and then run a workload.

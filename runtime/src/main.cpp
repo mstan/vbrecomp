@@ -43,6 +43,7 @@ static double process_cpu_seconds() {
 #include "recolor.h"
 #include "renderer.h"
 #include "stereo.h"
+#include "crash_trace.h"
 #include "viewport.h"
 #include "mod_runtime.h"
 #include "diagnostics_service.h"
@@ -175,7 +176,7 @@ static unsigned s_history_interval=1;
 struct VbHostPicture {
     const CPUState* cpu = nullptr;
     int seat = -1;
-    bool game_video = false, both_eyes = false, anaglyph = false;
+    bool game_video = false, both_eyes = false, anaglyph = false, side_by_side = false;
     int width = 0, height = 0;
 };
 static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* pixels);
@@ -480,15 +481,24 @@ static uint16_t pad_from_gamecontroller(bool* out_connected) {
 /* Compose the CPU picture: game video, renderer viewport, recolor or the
  * faithful framebuffer, then overrides, anaglyph and the runtime overlay. */
 static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_pixels) {
-    const int tex_w = picture.width, tex_h = picture.height;
     const bool both_eyes = picture.both_eyes, anaglyph = picture.anaglyph;
+    const bool side_by_side = picture.side_by_side;
+    const int output_w = picture.width, output_h = picture.height;
+    const int tex_w = side_by_side ? output_w / 2 : output_w;
+    const int tex_h = both_eyes && !anaglyph && !side_by_side ? output_h / 2 : output_h;
+    uint32_t* output_pixels = tex_pixels;
+    static std::vector<uint32_t> side_by_side_planes;
+    if (side_by_side) {
+        side_by_side_planes.resize(size_t(output_w) * output_h);
+        tex_pixels = side_by_side_planes.data();
+    }
     const uint32_t pc = picture.cpu ? picture.cpu->pc : 0;
     /* Opt-in full-screen recolor uses the recolored present path;
      * otherwise the faithful render. */
     if(picture.game_video) {
         if(!vb_game_host_video_render(picture.seat,0,tex_pixels,tex_w,tex_h))
             vb_stub_abort("game presentation unavailable",pc,0);
-        if(anaglyph && !vb_game_host_video_render(picture.seat,1,tex_pixels+size_t(tex_w)*tex_h,tex_w,tex_h))
+        if(both_eyes && !vb_game_host_video_render(picture.seat,1,tex_pixels+size_t(tex_w)*tex_h,tex_w,tex_h))
             vb_stub_abort("right game presentation unavailable",pc,0);
     } else if (vb_renderer_active() || (anaglyph && tex_w != VB_RT_EYE_W)) {
         if (!vb_renderer_present_viewport(0, tex_w, tex_pixels))
@@ -529,11 +539,21 @@ static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_
 
     if(anaglyph)
         vb_stereo_anaglyph(tex_pixels,tex_pixels+size_t(tex_w)*tex_h,size_t(tex_w)*tex_h);
+    if (side_by_side) {
+        const uint32_t* right = tex_pixels + size_t(tex_w) * tex_h;
+        for (int y = 0; y < tex_h; ++y) {
+            std::memcpy(output_pixels + size_t(y) * output_w,
+                        tex_pixels + size_t(y) * tex_w, size_t(tex_w) * sizeof(uint32_t));
+            std::memcpy(output_pixels + size_t(y) * output_w + tex_w,
+                        right + size_t(y) * tex_w, size_t(tex_w) * sizeof(uint32_t));
+        }
+        tex_pixels = output_pixels;
+    }
 
 #if defined(RECOMP_LAUNCHER)
     recomp_runtime_ui_render_argb8888(s_runtime_ui, tex_pixels,
-                                       tex_w, tex_h,
-                                       tex_w * (int)sizeof(uint32_t));
+                                       output_w, output_h,
+                                       output_w * (int)sizeof(uint32_t));
 #endif
 }
 #endif  /* VB_RUNTIME_HAVE_SDL */
@@ -835,6 +855,7 @@ int main(int argc, char** argv) {
     rewind_depth=initial_rewind_depth;
     CPUState cpu;
     std::memset(&cpu, 0, sizeof(cpu));
+    vb_crash_trace_bind_cpu(&cpu);
 
     if (rom_path) {
         int rc = vb_memory_init(rom_path);
@@ -922,8 +943,10 @@ int main(int argc, char** argv) {
     Uint64            sdl_period = 0;
     bool              was_turbo = false;
     Uint64            sdl_deadline = 0;
-    int               tex_w = VB_RT_EYE_W;
-    int               tex_h = stereo && !vb_stereo_anaglyph_enabled() ? VB_RT_EYE_H * 2 : VB_RT_EYE_H;
+    int initial_display_mode = vb_stereo_mode();
+    if (stereo && initial_display_mode == VB_STEREO_SINGLE) initial_display_mode = VB_STEREO_STACKED;
+    int               tex_w = initial_display_mode == VB_STEREO_SIDE_BY_SIDE ? VB_RT_EYE_W * 2 : VB_RT_EYE_W;
+    int               tex_h = initial_display_mode == VB_STEREO_STACKED ? VB_RT_EYE_H * 2 : VB_RT_EYE_H;
     std::vector<uint32_t> tex_storage(VB_VIEWPORT_MAX_WIDTH * VB_RT_EYE_H * 2);
     uint32_t*         tex_pixels = tex_storage.data();
     VbHostCapture host_capture{tex_pixels, tex_w, tex_h, {}, nullptr};
@@ -1005,11 +1028,15 @@ int main(int argc, char** argv) {
         vb_debug_server_set_host_input(vb_inject_host_input,win);
         const double frame_ms = 1000.0 / VB_RT_FRAME_HZ;
         sdl_period = (Uint64)((double)sdl_freq * (frame_ms / 1000.0));
+        int window_width = 0, window_height = 0;
+        SDL_GetWindowSize(win, &window_width, &window_height);
+        const char* display_name = initial_display_mode == VB_STEREO_STACKED ? "left eye above right"
+            : initial_display_mode == VB_STEREO_ANAGLYPH ? "red/cyan anaglyph"
+            : initial_display_mode == VB_STEREO_SIDE_BY_SIDE ? "left eye beside right" : "single eye";
         std::printf("vb-runtime: SDL window %dx%d at %.2f Hz (%s)\n",
-                    tex_w * vb_host_config.scale, tex_h * vb_host_config.scale,
+                    window_width, window_height,
                     VB_RT_FRAME_HZ,
-                    stereo ? "L eye top / R eye bottom"
-                           : "single eye (--stereo for both)");
+                    display_name);
         std::fflush(stdout);
 
         /* Audio device. Failure is non-fatal â€” the window keeps
@@ -1185,6 +1212,12 @@ int main(int argc, char** argv) {
         vb_host_config.rewind_interval=(int)rewind_interval;
     }
     vb_state_ui_init(state_file.c_str());
+#if VB_RUNTIME_HAVE_SDL
+    vb_state_ui_bind_preview([](void* context, uint32_t* out, int width, int height) -> int {
+        return width == 384 && height == 224 && vb_vip_raster_active()
+            && static_cast<VbVipGpuRaster*>(context)->readback_current(vb_vip_display_fb() & 1, 0, out);
+    }, &gpu_raster);
+#endif
     if (load_state_path) {
         const int loaded = vb_state_load_file(load_state_path);
         std::fprintf(stderr, "vb-runtime: load state %s: %s\n", load_state_path,
@@ -1432,14 +1465,19 @@ int main(int argc, char** argv) {
 
             int win_w = 0, win_h = 0;
             SDL_GetRendererOutputSize(ren, &win_w, &win_h);
-            const bool anaglyph = vb_stereo_anaglyph_enabled() != 0;
-            const bool stacked = stereo && !anaglyph;
-            const bool both_eyes = stereo || anaglyph;
-            vb_viewport_window(win_w, stacked ? win_h / 2 : win_h);
+            int display_mode = vb_stereo_mode();
+            if (stereo && display_mode == VB_STEREO_SINGLE) display_mode = VB_STEREO_STACKED;
+            const bool anaglyph = display_mode == VB_STEREO_ANAGLYPH;
+            const bool stacked = display_mode == VB_STEREO_STACKED;
+            const bool side_by_side = display_mode == VB_STEREO_SIDE_BY_SIDE;
+            const bool both_eyes = display_mode != VB_STEREO_SINGLE;
+            vb_viewport_window(side_by_side ? win_w / 2 : win_w, stacked ? win_h / 2 : win_h);
             int view_width=0,view_height=0;
             const int view_seat=vb_netplay_view_seat();
             const bool game_video=vb_game_host_video_size(view_seat,&view_width,&view_height)!=0;
-            if(!game_video) {view_width=vb_renderer_present_width();view_height=stacked?VB_RT_EYE_H*2:VB_RT_EYE_H;}
+            if(!game_video) {view_width=vb_renderer_present_width();view_height=VB_RT_EYE_H;}
+            if (side_by_side) view_width *= 2;
+            if (stacked) view_height *= 2;
             if (view_width != tex_w || view_height != tex_h) {
                 SDL_Texture* resized = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
                     SDL_TEXTUREACCESS_STREAMING, view_width, view_height);
@@ -1465,13 +1503,14 @@ int main(int argc, char** argv) {
              * draws from the frozen VIP jobs, so when it presents nothing reads
              * the CPU picture: it is composed only for the portable presenter,
              * or on demand for a host capture (screenshot) of a GPU frame. */
-            const VbHostPicture picture{&cpu,view_seat,game_video,both_eyes,anaglyph,tex_w,tex_h};
+            const VbHostPicture picture{&cpu,view_seat,game_video,both_eyes,anaglyph,side_by_side,tex_w,tex_h};
             /* Ordinary1x, including CLI1, retains the legacy path. GPU1 is only
              * an explicit finite pass-profiling control. A state-UI frame
              * presents its own panel, so the stock texture width decides. */
             bool use_gpu=VB_GPU_RASTER && (vb_host_config.internal_scale>1 || (measure_runtime && gpu_pass_timing && requested_internal_scale==1)) && !game_video && !vb_renderer_active()
                 && !vb_recolor_active() && !vb_overrides_active() && !vb_state_ui_mode()
-                && !vb_host_config.filter && !anaglyph && tex_w==384 && !capture_mode;
+                && !vb_host_config.filter && !anaglyph
+                && (side_by_side ? tex_w / 2 : tex_w)==384 && !capture_mode;
 #if defined(RECOMP_LAUNCHER)
             use_gpu=use_gpu && !recomp_runtime_ui_is_open(s_runtime_ui);
 #if defined(RECOMP_RUNTIME_UI_HAS_TOAST)
@@ -1479,16 +1518,18 @@ int main(int argc, char** argv) {
 #endif
 #endif
             const bool qualified_gpu=use_gpu && gpu_raster.initialize(win);
-            vb_vip_raster_set_active(qualified_gpu);
-            const bool gpu_presented=qualified_gpu && gpu_raster.present_current(win,vb_vip_display_fb()&1,stereo,
-                (unsigned)vb_host_config.internal_scale,win_w,win_h,!measure_runtime);
+            if (!vb_state_ui_mode()) vb_vip_raster_set_active(qualified_gpu);
+            const bool gpu_presented=qualified_gpu && gpu_raster.present_current(win,vb_vip_display_fb()&1,both_eyes,
+                (unsigned)vb_host_config.internal_scale,win_w,win_h,!measure_runtime,side_by_side);
             if(gpu_presented) {
                 ++s_cpu_pictures_skipped;
                 host_capture={tex_pixels,tex_w,tex_h,picture,tex_pixels};
             } else {
-            if(qualified_gpu)vb_vip_raster_set_active(0);
-            vb_compose_host_picture(picture,tex_pixels);
-            ++s_cpu_pictures_produced;
+            if (!vb_state_ui_mode()) {
+                if(qualified_gpu)vb_vip_raster_set_active(0);
+                vb_compose_host_picture(picture,tex_pixels);
+                ++s_cpu_pictures_produced;
+            }
             int output_w=tex_w,output_h=tex_h;
             const uint32_t* output=tex_pixels;
             SDL_Texture* output_texture=tex;
@@ -1714,6 +1755,7 @@ int main(int argc, char** argv) {
     vb_ring_frame_shutdown();
     vb_wtrace_shutdown();
     vb_fntrace_shutdown();
+    vb_crash_trace_bind_cpu(nullptr);
     if (!exit_state_ok) return 10;
     if(!save_ok)return 6;
     if(!return_to_launcher)return network_exit;

@@ -1,6 +1,7 @@
-/* ring_frame.h — 36k-frame snapshot ring.
+/* ring_frame.h — development/debug 36k-frame observation ring.
  *
- * Always-on per ~/.claude/CLAUDE.md ring-buffer rule. Sized for
+ * Always-on when the shared debug-ring build property enables it; PLAYER
+ * builds allocate no observation ring. Sized for
  * ~12 minutes at 50.27 Hz. Eviction is modular; the seq counter is
  * 64-bit so absolute ordering across evictions is reconstructable.
  *

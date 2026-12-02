@@ -84,9 +84,31 @@ static void* policy_context;
 static unsigned extra_size;
 static VbViewportCaptureExtra capture_extra;
 int vb_viewport_draw_inputs(int slot,int row,VbVipDrawInputs* out) {
-    if(!out || !(tracking || raster_tracking) || slot<0 || slot>1 || row<0 || row>=28 || !blocks[slot][row]->valid)return 0;
+    if(!(tracking || raster_tracking))return 0;
+    return vb_viewport_pending_inputs(slot,row,out);
+}
+int vb_viewport_pending_inputs(int slot,int row,VbVipDrawInputs* out) {
+    ensure_blocks();
+    if(!out || slot<0 || slot>1 || row<0 || row>=28 || !blocks[slot][row]->valid)return 0;
     const ViewBlock* b=blocks[slot][row];
     *out=(VbVipDrawInputs){b->dram,b->chars,b->spt,b->suppress,b->gplt,b->jplt,b->backdrop};
+    return 1;
+}
+int vb_viewport_capture_state_valid(void) {
+    if(!tracking && !VB_DEFER_NATIVE_DRAW)return 1;
+    ensure_blocks();
+    for(unsigned slot=0;slot<2;++slot)for(unsigned row=0;row<28;++row) {
+        const ViewBlock* b=blocks[slot][row];
+        if(b->valid>1)return 0;
+        if(!b->valid)continue;
+        if(b->backdrop>3)return 0;
+        for(unsigned p=0;p<4;++p) {
+            if(b->spt[p]>1023)return 0;
+            for(unsigned color=0;color<4;++color)
+                if(b->gplt[p][color]>3 || b->jplt[p][color]>3)return 0;
+        }
+        for(unsigned object=0;object<1024;++object)if(b->suppress[object]>2048)return 0;
+    }
     return 1;
 }
 int vb_viewport_raster_bank(int slot,int row,VbVipRasterBank* out) {
@@ -100,15 +122,16 @@ int vb_viewport_raster_bank(int slot,int row,VbVipRasterBank* out) {
 }
 
 void vb_viewport_state_visit(VbStateVisit visit, void* context) {
-    /* Preserve the identical public byte stream while exposing capture-block
-     * boundaries to private immutable history. Every row starts with DRAM,
-     * so unchanged captured banks can share pages independently of preceding
-     * scalar fields and the struct's non-page-sized stride. */
-    if (tracking) for(unsigned slot=0;slot<2;++slot)
+    /* Deferred native jobs borrow these banks even without a Widescreen mod.
+     * The layout is fixed for the build, independent of a modal UI temporarily
+     * using another presenter. No host pointers or cache tokens are stored. */
+    ensure_blocks();
+    if (tracking || VB_DEFER_NATIVE_DRAW) for(unsigned slot=0;slot<2;++slot)
         for(unsigned row=0;row<28;++row)visit(context,blocks[slot][row],sizeof(*blocks[slot][row]));
 }
 void vb_viewport_state_visit_pages(VbStateVisit visit,VbVersionedStateVisit frozen,void* context) {
-    if(!tracking)return;
+    if(!tracking && !VB_DEFER_NATIVE_DRAW)return;
+    ensure_blocks();
     for(unsigned slot=0;slot<2;++slot)for(unsigned row=0;row<28;++row) {
         ViewBlock* b=blocks[slot][row];
 #if VB_VERSIONED_CAPTURE
@@ -147,13 +170,14 @@ void vb_viewport_raster_enable(int active) {
 #if VB_VERSIONED_CAPTURE
     vb_vip_set_capture_revision_tracking(tracking || raster_tracking);
 #endif
-    /* Public viewport/history banks remain owned by their original contract. */
-    if(!tracking)vb_viewport_clear_frames();
+    /* Enabling the GPU after a restore keeps its owned pending draw banks. */
+    if(!active && !tracking)vb_viewport_clear_frames();
 }
 void vb_viewport_raster_track(void) {vb_viewport_raster_enable(1);}
 void vb_viewport_raster_loaded(void) {
-    /* GPU-only banks are reconstructible and absent from history snapshots. */
-    if(!tracking)vb_viewport_clear_frames();
+    /* Snapshot banks are owned bytes; only derived revision/hash caches reset. */
+    if(!tracking && !VB_DEFER_NATIVE_DRAW){vb_viewport_clear_frames();return;}
+    vb_viewport_invalidate_capture_revisions();
 }
 void vb_viewport_track(void) {
     ensure_blocks();tracking = 1;

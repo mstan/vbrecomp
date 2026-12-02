@@ -46,6 +46,10 @@ extern "C" {
 
 typedef void (*VBModActivationCallback)(void);
 typedef void (*VBModFrameCallback)(void);
+typedef int (*VBModCatalogCallback)(const char* root, const char* game_id,
+                                    const char* rom_sha256);
+/* Engine feature providers prepare their catalogs before discovery/validation. */
+int vb_mod_register_catalog_provider(VBModCatalogCallback callback);
 
 struct RecompLauncherCModProvider;
 struct RecompNetplayModHooks;
@@ -66,6 +70,9 @@ vb_mod_runtime_launcher_provider_c(void);
 const struct RecompNetplayModHooks* vb_mod_runtime_netplay_hooks_c(void);
 void vb_mod_runtime_begin_netplay_c(void);
 void vb_mod_runtime_end_netplay_c(void);
+/* Persist offline choices before hosting without writing a guest's adopted
+ * session choices over its offline set or committing a gameplay plan. */
+int vb_mod_runtime_save_choices_c(void);
 const char* vb_mod_runtime_last_error_c(void);
 
 /*

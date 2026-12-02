@@ -12,6 +12,10 @@ enum VbStateUiAction {
     VB_STATE_UI_LOAD, VB_STATE_UI_SAVE
 };
 void vb_state_ui_init(const char* quick_path);
+/* Optional host-native picture source. It must not materialize deferred guest
+ * framebuffers. A declined callback keeps the portable preview fallback. */
+typedef int (*VbStateUiPreview)(void* context,uint32_t* argb,int width,int height);
+void vb_state_ui_bind_preview(VbStateUiPreview,void* context);
 void vb_state_ui_shutdown(void);
 int vb_state_ui_mode(void); /* 0 closed, 1 slots, 2 rewind */
 int vb_state_ui_action(int action);

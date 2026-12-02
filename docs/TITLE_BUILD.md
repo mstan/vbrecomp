@@ -33,6 +33,10 @@ both, and supports the runtime's dedicated pause/resume controls. CPU-hook
 recording stays off unless explicitly configured for development. A bare
 standalone CMake configure retains its Debug/developer configuration.
 
+Gameplay input recording is separate: its visible Diagnostics mod remains
+available in player builds, is enabled by default and honors a saved on/off
+choice. It does not require developer rings or the listener.
+
 `--build` chooses a reusable build directory. Generated cartridge code and
 its input recipe are written under that tree, never into tracked source.
 The original cartridge is read-only input. Unchanged generation is reused;
@@ -48,11 +52,16 @@ CRC, region, controller count, internal scale, artwork, netplay opt-in and
 hook/identity source paths. The engine discovers `mods/*/manifest.toml`,
 packs and stages them, and provides the Mods page and cover copy.
 Title-specific hooks and source content stay in the title.
+Optional Widescreen, derived-data generators, reusable hook source groups and
+existing developer tests use the [metadata extension points](TITLE_METADATA.md).
 
 The local packaging entry is `tools/package_game.py --game-root <title>
---rom <original.vb> --out <directory>`. It builds the optimized release
+--rom <original.vb> --version <X.Y.Z> --out <directory>`. Choose an unused
+release version. It builds the optimized release
 setting. `--skip-build` still rejects a quick, diagnostic or LLE tree.
 Packaging does not publish. Published packages require committed default
 sources and the normal source/archive review. Linux packages need the host
-graphics/audio system libraries; macOS packaging additionally needs
-`dylibbundler` and `codesign`. The macOS path requires validation on a Mac.
+graphics/audio system libraries. Linux uses a single-file AppImage and writable
+per-user configuration, mods and saves. Windows uses a ZIP. macOS packaging
+creates an `.app` ZIP and additionally needs `dylibbundler` and `codesign`.
+The macOS source path requires validation on a Mac before shipping an asset.

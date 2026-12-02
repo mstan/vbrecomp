@@ -25,8 +25,11 @@ static int choose_launcher(const fs::path& base,bool resume) {
         game.expected_crc = VB_GAME_CRC32;
         game.has_expected_crc = VB_GAME_CRC32 != 0;
         game.mods = vb_mod_runtime_launcher_provider_c();
-        const std::string config_text = config_path.u8string();
+        static std::string config_text, keybinds_text;
+        config_text = config_path.u8string();
+        keybinds_text = (config_path.parent_path() / "keybinds.ini").u8string();
         game.config_path = config_text.c_str();
+        game.keybinds_path = keybinds_text.c_str();
         game.settings_bindings = 1;
         vb_netplay_configure_launcher(&game);
         if(resume)vb_netplay_resume_launcher(&game);

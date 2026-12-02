@@ -26,7 +26,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 # Attribution
 
 vbrecomp adapts patterns, file layouts, and discrete code snippets
-from the following sibling projects (all in F:/Projects/):
+from the following related projects:
 
 - **psxrecomp** — runtime structure (cpu_state, debug_server, ring
   buffers, fntrace, wtrace, crash_trace, freeze_heartbeat,

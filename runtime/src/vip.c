@@ -419,12 +419,22 @@ static void raster_invalidate(void) {
         for(unsigned eye=0;eye<2;++eye)raster_bitmap_revision[slot][eye]=raster_next_revision();
     }
 }
+static void raster_invalidate_uploads(void) {
+    for(unsigned slot=0;slot<2;++slot)
+        for(unsigned eye=0;eye<2;++eye)raster_bitmap_revision[slot][eye]=raster_next_revision();
+}
+int vb_vip_raster_active(void) { return raster_active; }
 void vb_vip_raster_set_active(int active) {
 #if VB_GPU_RASTER
     active=active!=0;if(active==raster_active)return;
-    /* Pending native jobs can borrow these banks. Settle them before changing
-     * display-only capture lifetime; guest-visible bytes stay identical. */
-    vip_materialize_all();raster_active=active;raster_invalidate();
+    /* Leaving this presenter settles its borrowed jobs. Entering it after a
+     * restore instead reuses the saved banks, without a CPU draw. */
+    if(!active) {vip_materialize_all();raster_invalidate();}
+    else {
+        for(unsigned slot=0;slot<2;++slot)raster_bitmap_rows[slot]&=~vb_vip_native_rows[slot];
+        raster_invalidate_uploads();
+    }
+    raster_active=active;
     vb_viewport_raster_enable(active);
 #else
     (void)active;
@@ -1993,8 +2003,7 @@ unsigned vb_vip_snapshot(uint32_t* out) {
 #endif
 
 /* Execution state only: host pointers and diagnostic history stay local. */
-void vb_vip_state_visit(VbStateVisit visit, void* context) {
-    vip_materialize_all();
+static void vip_state_fields(VbStateVisit visit, void* context) {
     visit(context, &s_vip_mem, sizeof(s_vip_mem));
     visit(context, &s_intpnd, sizeof(s_intpnd));
     visit(context, &s_intenb, sizeof(s_intenb));
@@ -2030,13 +2039,33 @@ void vb_vip_state_visit(VbStateVisit visit, void* context) {
     visit(context, &s_vip_cycles, sizeof(s_vip_cycles));
     visit(context, &s_vip_frame_seq, sizeof(s_vip_frame_seq));
 }
+void vb_vip_state_visit(VbStateVisit visit, void* context) {
+    /* Canonical digests observe the logical framebuffer, not host draw caches. */
+    vip_materialize_all();vip_state_fields(visit,context);
+}
+void vb_vip_deferred_state_visit(VbStateVisit visit, void* context) {
+    vip_state_fields(visit,context);
+    visit(context,vb_vip_native_rows,sizeof(vb_vip_native_rows));
+    visit(context,s_pending_flags,sizeof(s_pending_flags));
+    visit(context,raster_bitmap_rows,sizeof(raster_bitmap_rows));
+}
 void vb_vip_presentation_visit(VbStateVisit visit, void* context) {
-    vip_materialize_all();
     if (s_attr_on) visit(context, s_attr_fb, sizeof(s_attr_fb));
     if (vb_renderer_tracks_texels()) visit(context, s_source_fb, sizeof(s_source_fb));
     visit(context, s_obj_suppress, sizeof(s_obj_suppress));
 }
 int vb_vip_state_valid(void) {
+    const uint32_t rows=0x0fffffffu;
+    for(unsigned slot=0;slot<2;++slot) {
+        if((vb_vip_native_rows[slot]|raster_bitmap_rows[slot])&~rows)return 0;
+        for(unsigned row=0;row<28;++row) {
+            if(s_pending_flags[slot][row]&~3u)return 0;
+            if((vb_vip_native_rows[slot]|(~raster_bitmap_rows[slot]&rows))&(1u<<row)) {
+                VbVipDrawInputs inputs;
+                if(!vb_viewport_pending_inputs(slot,row,&inputs))return 0;
+            }
+        }
+    }
     if (s_column < 0 || s_column >= 384 || s_column_counter < 1 || s_column_counter > 259
         || s_display_region < 0 || s_display_region > 3
         || (unsigned)s_display_fb > 1 || (unsigned)s_drawing_fb > 1
@@ -2052,10 +2081,13 @@ int vb_vip_state_valid(void) {
     return 1;
 }
 void vb_vip_state_loaded(void) {
-    raster_invalidate();vb_viewport_raster_loaded();
+    raster_invalidate_uploads();vb_viewport_raster_loaded();
     capture_versions_reset();
-    vb_vip_native_rows[0]=vb_vip_native_rows[1]=0;
-    vb_vip_native_pending=0;
+    vb_vip_native_pending=vb_vip_native_rows[0]|vb_vip_native_rows[1];
+    for(unsigned slot=0;slot<2;++slot)for(unsigned row=0;row<28;++row)
+        if(vb_vip_native_rows[slot]&(1u<<row))
+            if(!vb_viewport_pending_inputs(slot,row,&s_pending_inputs[slot][row]))
+                vb_stub_abort_simple("Snapshot pending draw inputs are unavailable",0);
     /* Discard observation history from the abandoned future, retaining all
      * emulated scan state and captured presentation inputs. */
     s_wring_head=s_wring_count=s_aring_head=s_aring_count=0;
