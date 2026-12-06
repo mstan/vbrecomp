@@ -22,7 +22,7 @@ def git(path, *command, executable='git'):
 def validate_cache(cache, flags=(), paths=()):
     entries = dict(re.findall(r'^([^#/\s:][^:\r\n=]*):[^=\r\n]+=(.*)$', cache, re.MULTILINE))
     if entries.get('VBRECOMP_BUILD_PROFILE') != 'release':
-        raise SystemExit('Packaging requires the optimized release profile; quick builds are for local review only')
+        raise SystemExit('Packaging requires the optimized release profile; quick and review profiles are not player packages')
     if entries.get('VBRECOMP_EXECUTION_PROFILE') != 'hle' or entries.get('VBRECOMP_DEBUG_TOOLS') != 'OFF':
         raise SystemExit('Packaging requires the HLE player build with developer tools OFF')
     if entries.get('VBRECOMP_DEBUG_RINGS') not in ('AUTO', 'OFF'):

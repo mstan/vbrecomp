@@ -4,7 +4,7 @@ param(
     [string]$Framework='', [string]$Ui='', [string]$Build='build',
     [string]$Toolchain='C:\msys64\mingw64\bin', [string]$Python='',
     [int]$Jobs=3, [switch]$NoUi, [switch]$Development,
-    [Alias('Profile')][ValidateSet('quick','release')][string]$BuildProfile='quick',
+    [Alias('Profile')][ValidateSet('quick','review','release')][string]$BuildProfile='quick',
     [ValidateSet('hle','lle','qa-stop')][string]$Execution='hle',
     [switch]$Production
 )
