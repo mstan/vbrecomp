@@ -585,11 +585,27 @@ static void vb_sdl_audio_cb(void* /*ud*/, Uint8* stream, int len) {
 /* Exit report for the counted interpreter fallback. Each miss entry is the PC
  * where generated code had no route (or a withdrawn one): a coverage lead. */
 static void print_fallback_report() {
-    std::printf("vb-runtime: paths build=%s execution=%s native_entries=%llu native_instructions=%llu interpreted=%llu\n",
+    // Instruction shares use executed instructions, never dispatch entries or
+    // host time. An idle/empty run reports zero for both paths.
+    const double instructions = double(vb_execution.native_instructions) +
+                                double(vb_execution.interpreted);
+    std::printf("vb-runtime: paths build=%s execution=%s native_entries=%llu native_instructions=%llu interpreted=%llu native_percent=%.3f interpreted_percent=%.3f\n",
         VBRECOMP_BUILD_PROFILE, VBRECOMP_EXECUTION_PROFILE,
         (unsigned long long)vb_execution.native_entries,
         (unsigned long long)vb_execution.native_instructions,
-        (unsigned long long)vb_execution.interpreted);
+        (unsigned long long)vb_execution.interpreted,
+        instructions ? 100.0 * double(vb_execution.native_instructions) / instructions : 0.0,
+        instructions ? 100.0 * double(vb_execution.interpreted) / instructions : 0.0);
+    // VIP drawing is native on both GPU and portable CPU presenters. VSU
+    // synthesis retains the emulated channels. These are work shares within
+    // each component, not percentages of a frame's elapsed time.
+    VbVipDrawCosts draw{};
+    vb_vip_draw_costs(&draw);
+    std::printf("vb-runtime: paths processor=VIP scope=drawing unit=blocks native=%llu emulated=0 native_percent=%.3f emulated_percent=0.000\n",
+        (unsigned long long)draw.scheduled, draw.scheduled ? 100.0 : 0.0);
+    const uint64_t audio_frames = vb_vsu_synthesized_frames();
+    std::printf("vb-runtime: paths processor=VSU scope=synthesis unit=stereo_frames native=0 emulated=%llu native_percent=0.000 emulated_percent=%.3f\n",
+        (unsigned long long)audio_frames, audio_frames ? 100.0 : 0.0);
     std::vector<VbFallbackMiss> misses;
     for(unsigned slot=0;slot<VB_FALLBACK_MISS_CAPACITY;++slot) {
         VbFallbackMiss row;
