@@ -98,6 +98,7 @@ static size_t   s_ring_tail;   /* next slot the consumer will read */
  * the SDL drain cursor s_ring_tail. */
 static uint64_t s_ring_total;
 static uint64_t s_ring_origin; /* discarded pre-restore output is unavailable */
+static uint64_t s_synthesized_frames; /* work counter, not serialized */
 
 /* ------------------ Band-limited output (Blip_Synth) -------------- */
 /* One Blip_Buffer per stereo side, clocked at the 5 MHz VSU domain, and
@@ -533,6 +534,7 @@ static inline void ring_push(int16_t l, int16_t r) {
     s_ring_r[s_ring_head] = r;
     s_ring_head = next_head;
     s_ring_total++;
+    s_synthesized_frames++;
 }
 
 /* End the current Blip frame and drain its band-limited 44.1 kHz samples
@@ -613,6 +615,10 @@ size_t vb_vsu_pending_frames(void) {
 
 uint64_t vb_vsu_total_frames(void) {
     return s_ring_total;
+}
+
+uint64_t vb_vsu_synthesized_frames(void) {
+    return s_synthesized_frames;
 }
 
 unsigned vb_vsu_output_hz(void) {

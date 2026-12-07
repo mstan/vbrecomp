@@ -10,7 +10,9 @@ their own hook bodies and any cartridge-specific data generator.
 `game-build.json` requires `module`, `id`, `title`, `executable`, `sha256`,
 `crc32`, `region`, `players`, `internal_scale` and `cover`. Current titles use
 4x internal scale. This is a presentation default; existing saved choices remain
-authoritative. Compiler quality is always the engine's quick/release selection.
+authoritative. Compiler quality is always the engine's quick/review/release selection.
+Use `--profile review --development` for optimized native QA with TCP controls;
+player packages require `--profile release` with developer tools and rings off.
 
 - `module` names the generated C module and its `<module>.toml` discovery data.
 - `sha256` and `crc32` identify the unchanged supported cartridge.

@@ -71,6 +71,9 @@ size_t vb_vsu_pending_frames(void);
  * Returns the number of stereo frames copied into `dst` (interleaved
  * L,R). `dst` must hold at least `max_frames * 2` int16. */
 uint64_t vb_vsu_total_frames(void);
+/* Executed synthesis work for the exit report. Unlike the audio timeline,
+ * this process-lifetime counter is not restored by save/load or rollback. */
+uint64_t vb_vsu_synthesized_frames(void);
 size_t   vb_vsu_read_abs(uint64_t start_abs, int16_t* dst,
                          size_t max_frames,
                          uint64_t* out_head_abs,

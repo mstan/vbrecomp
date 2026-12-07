@@ -17,7 +17,8 @@ def main():
     p.add_argument('--rom', required=True, type=Path)
     p.add_argument('--build', type=Path)
     p.add_argument('--ui', type=Path)
-    p.add_argument('--profile', choices=['quick', 'release'], default='quick')
+    p.add_argument('--profile', choices=['quick', 'review', 'release'], default='quick',
+                   help='review retains optimized Release flags; add --development for QA controls')
     p.add_argument('--execution', choices=['hle', 'lle', 'qa-stop'], default='hle')
     p.add_argument('--development', action='store_true')
     p.add_argument('--no-ui', action='store_true')
