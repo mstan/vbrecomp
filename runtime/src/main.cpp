@@ -1588,6 +1588,9 @@ int main(int argc, char** argv) {
     print_fallback_report();
 #if VB_RUNTIME_HAVE_SDL
     if (audio_open) {
+        // Stop the device first: the producer has ended, so later pulls would
+        // count shutdown silence as gameplay underruns.
+        vb_host_audio_set_enabled(0);
         char audio_report[512];
         vb_host_audio_stats_json(audio_report, sizeof(audio_report));
         std::printf("vb-runtime: audio delivery %s\n", audio_report);
