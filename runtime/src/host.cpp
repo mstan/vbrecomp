@@ -79,6 +79,7 @@ void load_config() {
         else if(key=="internal_scale")vb_host_config.internal_scale=std::clamp(value,1,64);
         else if (key == "fullscreen") vb_host_config.fullscreen = std::clamp(value, 0, 2);
         else if (key == "filter") vb_host_config.filter = value != 0;
+        else if (key == "integer_scale") vb_host_config.integer_scale = value != 0;
         else if (key == "audio") vb_host_config.audio = value != 0;
         else if (key == "volume") vb_host_config.volume = std::clamp(value, 0, 100);
         else if (key == "source") vb_host_config.player_source = std::clamp(value, 0, 2);
@@ -122,6 +123,7 @@ void vb_host_save(void*) {
          << "internal_scale " << vb_host_config.internal_scale << '\n'
          << "fullscreen " << vb_host_config.fullscreen << '\n'
          << "filter " << vb_host_config.filter << '\n'
+         << "integer_scale " << vb_host_config.integer_scale << '\n'
          << "audio " << vb_host_config.audio << '\n'
          << "volume " << vb_host_config.volume << '\n'
          << "source " << vb_host_config.player_source << '\n'

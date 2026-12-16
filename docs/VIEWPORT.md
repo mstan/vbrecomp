@@ -73,7 +73,9 @@ The host supplies output width and per-eye height to `vb_viewport_window()`.
 Adaptive mode uses their ratio; fixed mode uses the registered fraction.
 Width is rounded to the nearest even integer so the native image stays centered
 on its original pixel grid. Narrow windows preserve 384 pixels; extremely wide
-ones cap at 2048. SDL scales uniformly and letterboxes any residual mismatch.
+ones cap at 2048. The host places the result with recomp-presentation-core's
+layout (`host_layout.hpp`): adaptive fit letterboxes any residual mismatch;
+the integer-scale setting snaps to whole multiples.
 Stacked stereo divides window height between the eyes before deriving aspect.
 
 Replay brightness uses `vb_vip_column_argb()` for the selected eye's 96 CT

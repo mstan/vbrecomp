@@ -18,5 +18,15 @@
     "path": "external/shared-cores/recomp-input-core",
     "url": "https://github.com/mstan/recomp-input-core.git",
     "head": "9eb46f920365d14f544c28b653cfe07e21687670"
+  },
+  "recomp-presentation-core": {
+    "path": "external/shared-cores/recomp-presentation-core",
+    "url": "https://github.com/RetroPortingToolKit/recomp-presentation-core.git",
+    "head": "e9c85335718590903047776b510e4100fdbc140c"
+  },
+  "recomp-audio-core": {
+    "path": "external/shared-cores/recomp-audio-core",
+    "url": "https://github.com/RetroPortingToolKit/recomp-audio-core.git",
+    "head": "3d8ede867da24be912cc88a94456a81127941993"
   }
 }

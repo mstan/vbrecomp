@@ -31,8 +31,9 @@ class VbVipGpuRaster {
 public:
     VbVipGpuRaster();~VbVipGpuRaster();
     bool initialize(SDL_Window*);
-    bool present_current(SDL_Window*,int slot,bool stereo,unsigned scale,int width,int height,bool vsync=true,bool side_by_side=false);
-    bool present(const VbVipGpuFrame&,bool stereo,unsigned scale,int width,int height,bool vsync=true,bool side_by_side=false);
+    /* width/height are the drawable; placement follows vb_host_layout(). */
+    bool present_current(SDL_Window*,int slot,bool stereo,unsigned scale,int width,int height,bool vsync=true,bool side_by_side=false,bool integer_scale=false);
+    bool present(const VbVipGpuFrame&,bool stereo,unsigned scale,int width,int height,bool vsync=true,bool side_by_side=false,bool integer_scale=false);
     /* Existing native readback/debug contract: bounded32x32 temporary only. */
     bool readback_native(const VbVipGpuFrame&,int eye,uint32_t* native_argb);
     bool readback_current(int slot,int eye,uint32_t* native_argb);

@@ -9,6 +9,7 @@ struct VbHostPlayer {
 };
 struct VbHostConfig:VbHostPlayer {
     int scale = 2, fullscreen = 0, filter = 0, audio = 1, volume = 100;
+    int integer_scale = 0; /* whole-multiple output fit (recomp-presentation-core) */
     int internal_scale = 4;
     int skip_launcher = 0;
     int rewind = 1, rewind_depth = 32, rewind_interval = 6;

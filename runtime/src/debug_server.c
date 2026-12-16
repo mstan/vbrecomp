@@ -325,6 +325,19 @@ static void handle_viewport_state(const char* line) {
 void vb_debug_server_set_host_capture(VbDebugHostCapture capture, void* context) {
     s_host_capture = capture; s_host_capture_context = context;
 }
+static VbDebugHostAudio s_host_audio;
+void vb_debug_server_set_host_audio(VbDebugHostAudio audio) { s_host_audio = audio; }
+/* Host audio delivery counters from recomp-audio-core (fill, servo
+ * correction, underruns, overflow drops, concealment, restarts). */
+static void handle_audio_delivery(long long id) {
+    char stats[512], body[640];
+    if (!s_host_audio || s_host_audio(stats, sizeof(stats)) <= 0) {
+        send_response("{\"ok\":false,\"error\":\"host audio delivery unavailable\"}");
+        return;
+    }
+    snprintf(body, sizeof(body), "{\"ok\":true,\"cmd\":\"audio_delivery\",\"id\":%lld,\"delivery\":%s}", id, stats);
+    send_response(body);
+}
 
 static void handle_screenshot(long long id, const char* line) {
     char path[256] = {0};
@@ -1335,7 +1348,7 @@ static void dispatch_line(char* line) {
         char body[256];snprintf(body,sizeof(body),"{\"ok\":true,\"paused\":%s,\"frame\":%u,\"recording\":%s,\"native\":%llu,\"interpreted\":%llu,\"fallback\":%llu}",vb_debug_server_is_paused()?"true":"false",s_cpu?s_cpu->frame:0,vb_diagnostics_enabled()?"true":"false",(unsigned long long)vb_execution.native_instructions,(unsigned long long)vb_execution.interpreted,(unsigned long long)vb_execution.fallback);send_response(body);
     }
     else if (strcmp(cmd, "device_state") == 0) { char body[16384]; vb_device_response(body,sizeof(body)); send_response(body); }
-    else if (strcmp(cmd, "capabilities") == 0) { send_response("{\"ok\":true,\"protocol\":2,\"commands\":[\"device_state\",\"audio_pcm\",\"audio_shadow_state\",\"breakpoint\",\"capabilities\",\"capture_dump\",\"clear_input\",\"continue\",\"cpuhook\",\"execution_stats\",\"fallback_coverage\",\"branch_rules\",\"set_gpr\",\"pc_set\",\"fntrace_dump\",\"fntrace_reset\",\"fntrace_stats\",\"force_crash\",\"frame\",\"get_frame\",\"get_registers\",\"history\",\"irq_force\",\"irq_state\",\"memory_map\",\"overrides_state\",\"pad_state\",\"pause\",\"ping\",\"press\",\"psw_set\",\"psw_state\",\"quit\",\"read_ram\",\"recolor_reload\",\"recolor_state\",\"recolor_trace\",\"run_frames\",\"screenshot\",\"set_input\",\"source_dump\",\"step\",\"timer_state\",\"viewport_state\",\"vip_phase\",\"vip_state\",\"watchdog\",\"world_map\",\"world_trace\",\"wram_anchors\",\"wram_hash\",\"write_ram\",\"wtrace_dump\",\"wtrace_reset\",\"wtrace_stats\"],\"max_read_bytes\":65536,\"instruction_control\":true,\"trace_version\":2}"); }
+    else if (strcmp(cmd, "capabilities") == 0) { send_response("{\"ok\":true,\"protocol\":2,\"commands\":[\"device_state\",\"audio_delivery\",\"audio_pcm\",\"audio_shadow_state\",\"breakpoint\",\"capabilities\",\"capture_dump\",\"clear_input\",\"continue\",\"cpuhook\",\"execution_stats\",\"fallback_coverage\",\"branch_rules\",\"set_gpr\",\"pc_set\",\"fntrace_dump\",\"fntrace_reset\",\"fntrace_stats\",\"force_crash\",\"frame\",\"get_frame\",\"get_registers\",\"history\",\"irq_force\",\"irq_state\",\"memory_map\",\"overrides_state\",\"pad_state\",\"pause\",\"ping\",\"press\",\"psw_set\",\"psw_state\",\"quit\",\"read_ram\",\"recolor_reload\",\"recolor_state\",\"recolor_trace\",\"run_frames\",\"screenshot\",\"set_input\",\"source_dump\",\"step\",\"timer_state\",\"viewport_state\",\"vip_phase\",\"vip_state\",\"watchdog\",\"world_map\",\"world_trace\",\"wram_anchors\",\"wram_hash\",\"write_ram\",\"wtrace_dump\",\"wtrace_reset\",\"wtrace_stats\"],\"max_read_bytes\":65536,\"instruction_control\":true,\"trace_version\":2}"); }
     else if (strcmp(cmd,"state_ui") == 0) {
         char body[256];snprintf(body,sizeof(body),"{\"ok\":true,\"mode\":%d,\"slot\":%d,\"result\":%d,\"count\":%u,\"selected_frame\":%u,\"snapshots\":%u}",
             vb_state_ui_mode(),vb_state_ui_slot(),vb_state_ui_result(),vb_state_ui_history_count(),vb_state_ui_selected_frame(),vb_rewind_count());send_response(body);
@@ -1487,6 +1500,7 @@ static void dispatch_line(char* line) {
     else if (strcmp(cmd, "wram_anchors") == 0) handle_wram_anchors(id, line);
     else if (strcmp(cmd, "audio_shadow_state") == 0) handle_audio_shadow_state(id);
     else if (strcmp(cmd, "audio_pcm") == 0)    handle_audio_pcm(id, line);
+    else if (strcmp(cmd, "audio_delivery") == 0) handle_audio_delivery(id);
     else if (strcmp(cmd, "cpuhook") == 0)      handle_cpuhook(id, line);
     else if (strcmp(cmd, "vip_phase") == 0)    handle_vip_phase(id, line);
     else if (strcmp(cmd, "wram_hash") == 0)    handle_wram_hash(id, line);

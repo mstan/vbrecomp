@@ -289,6 +289,10 @@ function(vb_add_runtime_target TARGET)
         target_compile_definitions(${TARGET} PRIVATE VB_RUNTIME_HAVE_SDL=1 SDL_MAIN_HANDLED=1)
         target_include_directories(${TARGET} PRIVATE ${SDL2_INCLUDE_DIRS})
         target_link_libraries(${TARGET} PRIVATE ${_vb_sdl2_libraries})
+        # Window host only: recomp-audio-core device delivery and the shared
+        # borrowed-renderer SDL2 presentation backend.
+        target_sources(${TARGET} PRIVATE ${VB_RUNTIME_DIR}/src/host_audio.cpp
+            "${VB_PRESENTATION_SDL2_SOURCE}")
         message(STATUS "${TARGET}: SDL2 ${SDL2_VERSION_STRING} — live window enabled")
     else()
         message(STATUS "${TARGET}: SDL2 not found — TCP-only build")

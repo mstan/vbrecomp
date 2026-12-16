@@ -77,6 +77,7 @@ if(BEETLE_VB_LIB)
             ${CMAKE_CURRENT_SOURCE_DIR}/src/beetle_inspect.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/src/beetle_debug_server.c
             ${CMAKE_CURRENT_SOURCE_DIR}/src/png_write.c
+            ${VB_PRESENTATION_SDL2_SOURCE}
             ${BEETLE_VB_ROOT}/libretro-common/compat/compat_strl.c
         )
         target_include_directories(vb-beetle PRIVATE

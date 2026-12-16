@@ -228,8 +228,9 @@ static int capture_impl(uint8_t** data, size_t* size, int presentation, bool tru
     *data=nullptr; *size=0;
     try {
         vb_history::Reservation workspace(memory,vb_history::workspace_allowance);
-        // The guest thread owns all visited data. The audio consumer touches
-        // only the excluded playback cursor, so capture needs no audio lock.
+        // The guest thread owns all visited data, including the VSU ring
+        // cursors. The audio callback reads only the host delivery bridge,
+        // so capture needs no audio lock.
         Stream count{nullptr,nullptr,header_size}; visit(count,presentation!=0);
         if(count.offset>max_size) {error="Snapshot exceeds limit";return 0;}
         auto allocated=static_cast<uint8_t*>(std::malloc(count.offset));

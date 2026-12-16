@@ -81,7 +81,14 @@ later stages exist as files with `NotImplementedError` markers and a
      halt model. On a "no game linked" build the main loop simply
      services TCP commands forever — fine for `ping` validation.
    - `ring_frame_record(cpu, /*hardware state*/)`
-   - SDL_RenderPresent at 50.27 Hz pacing
+   - Present at the exact 50.2735 Hz field rate (20 MHz / 397,824 cycles)
+     through recomp-presentation-core: `RetroFramePacer` deadlines, the
+     borrowed-renderer SDL2 upload/copy backend and the shared layout
+     (`runtime/include/host_layout.hpp`, adaptive or integer fit) used by
+     the CPU picture, the GPU raster blit, headless capture and vb-beetle.
+   - Deliver the field's VSU PCM (Blip_Buffer output, 44.1 kHz) to the
+     audio device through recomp-audio-core (`runtime/src/host_audio.cpp`).
+     VIP rendering and VSU synthesis stay in the engine.
 
 Every unmapped read/write, every unrecognised MMIO register, every
 "shouldn't be reachable" branch in C calls `vb_stub_abort(...)`.

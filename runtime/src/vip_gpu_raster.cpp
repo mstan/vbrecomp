@@ -1,6 +1,7 @@
 #include "vip_gpu_raster.h"
 #include "vip.h"
 #include "red_lut.h"
+#include "host_layout.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -227,7 +228,7 @@ bool VbVipGpuRaster::initialize(SDL_Window* window) {
     if(!good){++init_failures_;std::fputs("VIP GPU unavailable; using portable presentation until reset/window replacement.\n",stderr);return false;}
     impl_=std::move(candidate);return true;
 }
-bool VbVipGpuRaster::present(const VbVipGpuFrame& frame,bool stereo,unsigned requested,int width,int height,bool vsync,bool side_by_side) {
+bool VbVipGpuRaster::present(const VbVipGpuFrame& frame,bool stereo,unsigned requested,int width,int height,bool vsync,bool side_by_side,bool integer_scale) {
     if(!impl_ || impl_->failed || width<=0 || height<=0)return false;
     auto& s=*impl_;Context use(s.window,s.context);if(!use.good)return false;
     if(s.swap_interval!=(vsync?1:0)){SDL_GL_SetSwapInterval(vsync?1:0);s.swap_interval=vsync?1:0;}
@@ -242,8 +243,10 @@ bool VbVipGpuRaster::present(const VbVipGpuFrame& frame,bool stereo,unsigned req
     s.source_time(timing);
     side_by_side=stereo && side_by_side;
     int native_width=side_by_side?768:384,native_height=stereo&&!side_by_side?448:224;
-    double fit=std::min(double(width)/native_width,double(height)/native_height);
-    int dw=int(native_width*fit),dh=int(native_height*fit),left=(width-dw)/2,top=(height-dh)/2;
+    // Same placement as the CPU presenter and headless capture.
+    const VbHostLayout place=vb_host_layout(width,height,native_width,native_height,integer_scale);
+    if(place.width<=0 || place.height<=0)return false;
+    const int dw=place.width,dh=place.height,left=place.x,top=place.y;
     s.gl.BindFramebuffer(GL_FRAMEBUFFER,0);s.gl.Viewport(0,0,width,height);s.gl.ClearColor(0,0,0,1);s.gl.Clear(GL_COLOR_BUFFER_BIT);
     for(int eye=0;eye<(stereo?2:1);++eye) {
         if(!s.eye_jobs(frame,eye)){s.failed=true;return false;}
@@ -291,10 +294,10 @@ bool VbVipGpuRaster::current_frame(int slot,unsigned eyes,VbVipGpuFrame& frame) 
     }
     return true;
 }
-bool VbVipGpuRaster::present_current(SDL_Window* window,int slot,bool stereo,unsigned scale,int width,int height,bool vsync,bool side_by_side) {
+bool VbVipGpuRaster::present_current(SDL_Window* window,int slot,bool stereo,unsigned scale,int width,int height,bool vsync,bool side_by_side,bool integer_scale) {
     if(!initialize(window))return false;
     VbVipGpuFrame frame{};
-    return current_frame(slot,stereo?2u:1u,frame) && present(frame,stereo,scale,width,height,vsync,side_by_side);
+    return current_frame(slot,stereo?2u:1u,frame) && present(frame,stereo,scale,width,height,vsync,side_by_side,integer_scale);
 }
 bool VbVipGpuRaster::readback_current(int slot,int eye,uint32_t* out) {
     if((unsigned)eye>1 || !vb_vip_raster_active())return false;
@@ -336,8 +339,8 @@ struct VbVipGpuRaster::Impl{};
 VbVipGpuRaster::VbVipGpuRaster()=default;VbVipGpuRaster::~VbVipGpuRaster()=default;
 bool VbVipGpuRaster::initialize(SDL_Window*){return false;}
 bool VbVipGpuRaster::current_frame(int,unsigned,VbVipGpuFrame&){return false;}
-bool VbVipGpuRaster::present_current(SDL_Window*,int,bool,unsigned,int,int,bool,bool){return false;}
-bool VbVipGpuRaster::present(const VbVipGpuFrame&,bool,unsigned,int,int,bool,bool){return false;}
+bool VbVipGpuRaster::present_current(SDL_Window*,int,bool,unsigned,int,int,bool,bool,bool){return false;}
+bool VbVipGpuRaster::present(const VbVipGpuFrame&,bool,unsigned,int,int,bool,bool,bool){return false;}
 bool VbVipGpuRaster::readback_native(const VbVipGpuFrame&,int,uint32_t*){return false;}
 bool VbVipGpuRaster::readback_current(int,int,uint32_t*){return false;}
 void VbVipGpuRaster::legacy_begin(SDL_Window*,SDL_Renderer*){}

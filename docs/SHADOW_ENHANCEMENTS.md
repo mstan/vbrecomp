@@ -60,8 +60,9 @@ thing being diffed.
     stores the returned bytes into the stereo ring (`s_ring_l/r`). When the
     shadow is OFF the stored bytes are the canon bytes, byte-identical.
   - `vb_vsu_init()` calls `vb_vsu_shadow_reset()` (`vsu.c:120`).
-  - SDL drains the ring via `vb_vsu_pull_samples` in the audio callback
-    (`main.cpp:176`).
+  - Host delivery drains the ring via `vb_vsu_pull_samples` once per
+    presented field and pushes it to recomp-audio-core
+    (`host_audio.cpp`, `vb_host_audio_feed`).
 - **Audio shadow glue:** `runtime/src/vsu_shadow.c`
   - `vb_vsu_shadow_enabled()` — env gate `VBRECOMP_AUDIO_SHADOW` (default OFF).
   - `vb_vsu_shadow_substitute()` — drives `shadow_verifier_judge`, substitutes
