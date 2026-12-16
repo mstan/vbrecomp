@@ -43,6 +43,7 @@ python tools/debug_client.py breakpoint pc=-1
 | `state_ui` | Runtime: host menu mode (0 closed, 1 slots, 2 rewind), selected slot/frame, preview count and last action result. |
 | `host_input` | Windowed development host only: inject an SDL event, `device=0` keyboard scancode or `device=1` controller button, `value`, `pressed=0|1`, `repeat=0|1`. Tests use isolated dummy devices; this is not OS keyboard or physical-driver coverage. |
 | `screenshot` | `path`, `eye=0|1`, native framebuffer by default. Runtime supports presentation/UI capture through existing capture options. |
+| `audio_delivery` | Windowed runtime with an open audio device: recomp-audio-core bridge counters for host delivery of the VSU's 44.1 kHz PCM (`device_hz`, `fill_ms`, servo `correction`, pushed/pulled frames, `underrun_events`, `overflow_drops`, concealment events/frames, intentionally skipped frames, drained-bridge `recoveries`). The same object is printed once at exit. |
 | `viewport_state` | Runtime: active provider, current width/height and maximum width. Optional `window_width`, `window_height` supply per-eye output dimensions for headless adaptive tests; SDL updates these from its live window. |
 | `source_dump` | Runtime: `path`, `eye=0|1`; `VBSRC001` source records at native extent. `presented=1` returns the current viewport's attribution; read width/height from the header. |
 | `device_state` | Canonical timer, controller, VIP and VSU counters/registers/tables; schema 1 in `tools/device_schema.json`. |
@@ -59,7 +60,7 @@ not a byte-level proof of all architectural state.
 
 Shared commands: `audio_pcm`, `capabilities`, `clear_input`, `continue`, `cpuhook`, `device_state`, `frame`, `get_registers`, `memory_map`, `pad_state`, `pause`, `ping`, `quit`, `read_ram`, `run_frames`, `screenshot`, `set_input`, `vip_phase`, `vip_state`, `wram_hash`, `write_ram`.
 
-Additional runtime commands: `audio_shadow_state`, `breakpoint`, `capture_dump`, `execution_stats`, `fntrace_dump`, `fntrace_reset`, `fntrace_stats`, `get_frame`, `history`, `irq_force`, `irq_state`, `overrides_state`, `press`, `psw_set`, `psw_state`, `recolor_reload`, `recolor_state`, `recolor_trace`, `source_dump`, `step`, `timer_state`, `viewport_state`, `watchdog`, `world_map`, `world_trace`, `wram_anchors`, `wtrace_dump`, `wtrace_reset`, `wtrace_stats`.
+Additional runtime commands: `audio_delivery`, `audio_shadow_state`, `breakpoint`, `capture_dump`, `execution_stats`, `fntrace_dump`, `fntrace_reset`, `fntrace_stats`, `get_frame`, `history`, `irq_force`, `irq_state`, `overrides_state`, `press`, `psw_set`, `psw_state`, `recolor_reload`, `recolor_state`, `recolor_trace`, `source_dump`, `step`, `timer_state`, `viewport_state`, `watchdog`, `world_map`, `world_trace`, `wram_anchors`, `wtrace_dump`, `wtrace_reset`, `wtrace_stats`.
 
 The oracle intentionally remains an independent emulator process. Its frontend
 supports frame control and inspection; instruction stepping/breakpoints belong

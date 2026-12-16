@@ -4,7 +4,9 @@
  * (lines 26-547) INCLUDING the Blip_Synth band-limited output stage:
  * channels feed amplitude deltas into a 5 MHz Blip_Buffer that drains
  * 44.1 kHz stereo S16 frames into the internal ring (Axis-5b — see
- * docs/AXIS5B_BLIP_OUTPUT.md). SDL drains via `vb_vsu_pull_samples`.
+ * docs/AXIS5B_BLIP_OUTPUT.md). The windowed host's delivery module
+ * (host_audio.cpp) drains new frames with `vb_vsu_pull_samples` once per
+ * presented field and hands them to recomp-audio-core.
  *
  * Channel layout:
  *   ch 0..3 : 32 x 6-bit waveform from WaveData[ram_addr]
@@ -38,15 +40,15 @@ void     vb_vsu_write16(uint32_t addr, uint16_t v);
 void     vb_vsu_write32(uint32_t addr, uint32_t v);
 
 /* Advance VSU state by `cpu_cycles` V810 cycles. Generates stereo
- * S16 frames into the internal ring; SDL pulls them with
+ * S16 frames into the internal ring; host delivery pulls them with
  * `vb_vsu_pull_samples`. */
 void vb_vsu_tick(uint64_t cpu_cycles);
 void vb_vsu_end_frame(void);
 
 /* Drain up to `n_frames` stereo S16 frames into `dst` (interleaved
  * L, R, L, R, ...). Returns the number of frames actually produced;
- * when the ring is empty, the remainder of `dst` is filled with 0
- * silence to avoid SDL underrun clicks. */
+ * when the ring is empty, the remainder of `dst` is filled with 0.
+ * Guest thread only: host delivery and headless capture call it. */
 size_t vb_vsu_pull_samples(int16_t* dst, size_t n_frames);
 
 /* Number of stereo frames currently buffered. */
@@ -58,7 +60,7 @@ size_t vb_vsu_pending_frames(void);
  * sample, and `vb_vsu_total_frames()` is the monotonic count of frames
  * ever emitted (never reset except by vb_vsu_init). The capture read
  * below addresses frames by ABSOLUTE index, independent of the SDL
- * consumer's drain cursor (`vb_vsu_pull_samples`), so a debug-server
+ * delivery cursor (`vb_vsu_pull_samples`), so a debug-server
  * probe can stream the always-on history without disturbing playback.
  *
  * This is the ring-query model (CLAUDE.md Rule 3 / global ring rule):

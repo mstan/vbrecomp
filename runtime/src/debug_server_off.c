@@ -18,6 +18,7 @@ void vb_debug_server_set_host_capture(VbDebugHostCapture capture, void* context)
     (void)capture; (void)context;
 }
 void vb_debug_server_set_host_input(VbDebugHostInput input,void* context) {(void)input;(void)context;}
+void vb_debug_server_set_host_audio(VbDebugHostAudio audio) { (void)audio; }
 
 int  vb_debug_server_start(int port, CPUState* cpu) { (void)port; (void)cpu; return 0; }
 void vb_debug_server_stop(void) {}

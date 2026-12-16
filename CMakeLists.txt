@@ -107,6 +107,15 @@ if(BUILD_TESTING)
     add_test(NAME vb-headless-capture
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/tests/run_headless_capture_test.py"
             "$<TARGET_FILE:vb-headless-capture-test>" "${CMAKE_CURRENT_BINARY_DIR}")
+    add_executable(vb-png-roundtrip-test runtime/tests/png_roundtrip_test.c
+        runtime/src/png_write.c runtime/src/png_read.c)
+    target_include_directories(vb-png-roundtrip-test PRIVATE runtime/include)
+    if(MSVC)
+        target_compile_options(vb-png-roundtrip-test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(vb-png-roundtrip-test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME vb-png-roundtrip COMMAND vb-png-roundtrip-test "${CMAKE_CURRENT_BINARY_DIR}")
     set(_dispatch_dir "${CMAKE_CURRENT_BINARY_DIR}/dispatch-fixture")
     add_custom_command(OUTPUT "${_dispatch_dir}/dispatch_fixture.c" "${_dispatch_dir}/dispatch_fixture.h"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/tests/generate_dispatch_fixture.py" "${_dispatch_dir}"
@@ -338,7 +347,7 @@ if(BUILD_TESTING)
     foreach(_source IN LISTS _state_runtime_sources)
         string(FIND "${_source}" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/" _core_prefix)
         get_filename_component(_name "${_source}" NAME)
-        if(_core_prefix EQUAL 0 AND NOT _name MATCHES "^(main\\.cpp|host\\.cpp|debug_server\\.c|cpuhook\\.c|debug_server_off\\.c)$")
+        if(_core_prefix EQUAL 0 AND NOT _name MATCHES "^(main\\.cpp|host\\.cpp|host_audio\\.cpp|debug_server\\.c|cpuhook\\.c|debug_server_off\\.c)$")
             list(APPEND _state_core_sources "${_source}")
         endif()
     endforeach()

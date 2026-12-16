@@ -81,8 +81,9 @@ They use a distinct internal flag and omit the file CRC pass; the public
 file/blob loader always rejects that flag. Direct snapshot writing counts the
 layout once and writes into one allocation. It avoids vector growth and a
 second complete copy without changing the captured state. Read-only capture
-does not lock the SDL audio consumer, which owns only the excluded playback
-cursor. Restores and direct replay lock audio while changing simulation state.
+does not lock audio: the device callback reads only the recomp-audio-core
+delivery bridge, and the VSU ring cursors are guest-thread state. Restores and
+direct replay still take the device lock while changing simulation state.
 
 Custom renderers register pointer-free mutable presentation spans before host
 binding, with versioned IDs. Their IDs/sizes and renderer/viewport identity gate

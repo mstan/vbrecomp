@@ -215,7 +215,10 @@ void publish(void*,uint32_t tick,const RNetRbFrame* rows,int count,int) {
 }
 int replay_tick(void*,uint32_t){return vb_state_replay_frames(1);}
 void resim_begin(void*){resim=true;}
-void resim_end(void*){resim=false;}
+// Re-simulated frames regenerate PCM for fields the host already delivered
+// from the prediction. Host audio plays forward only: drop that replayed
+// PCM so it is neither repeated nor queued behind the live field.
+void resim_end(void*){resim=false;vb_vsu_discard_playback();}
 uint32_t digest(void*){return vb_state_digest();}
 void parts(void*,RNetRbDigestParts* out){out->master=digest(nullptr);for(auto& p:out->part)p=out->master;}
 void decode(void*,int,const RNetInputSample* in,RNetRbFrame* out) {

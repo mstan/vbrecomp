@@ -4,6 +4,7 @@ static int choose_launcher(const fs::path& base,bool resume) {
         settings.window_scale = vb_host_config.scale;
         settings.fullscreen = vb_host_config.fullscreen;
         settings.linear_filter = vb_host_config.filter;
+        settings.integer_scale = vb_host_config.integer_scale;
         settings.enable_audio = vb_host_config.audio;
         settings.volume = vb_host_config.volume;
         settings.player_src[0] = vb_host_config.player_source;
@@ -25,6 +26,7 @@ static int choose_launcher(const fs::path& base,bool resume) {
         game.expected_crc = VB_GAME_CRC32;
         game.has_expected_crc = VB_GAME_CRC32 != 0;
         game.mods = vb_mod_runtime_launcher_provider_c();
+        game.has_integer_scale = 1; /* recomp-presentation-core integer fit */
         static std::string config_text, keybinds_text;
         config_text = config_path.u8string();
         keybinds_text = (config_path.parent_path() / "keybinds.ini").u8string();
@@ -37,6 +39,7 @@ static int choose_launcher(const fs::path& base,bool resume) {
         const VbHostConfig default_values;
         defaults.window_scale = 2;
         defaults.fullscreen = defaults.linear_filter = defaults.skip_launcher = 0;
+        defaults.integer_scale = 0;
         defaults.enable_audio = 1;
         defaults.volume = 100;
         defaults.player_src[0] = 1;
@@ -60,6 +63,7 @@ static int choose_launcher(const fs::path& base,bool resume) {
         vb_host_config.scale = std::clamp(settings.window_scale, 1, 6);
         vb_host_config.fullscreen = std::clamp(settings.fullscreen, 0, 2);
         vb_host_config.filter = settings.linear_filter != 0;
+        vb_host_config.integer_scale = settings.integer_scale != 0;
         vb_host_config.audio = settings.enable_audio != 0;
         vb_host_config.volume = std::clamp(settings.volume, 0, 100);
         vb_host_config.player_source = settings.player_src[0];

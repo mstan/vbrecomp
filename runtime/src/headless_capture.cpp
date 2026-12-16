@@ -4,6 +4,8 @@
 #include "input.h"
 #include "png_write.h"
 
+#include <retro_presentation/capture.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -36,7 +38,7 @@ struct State {
     int every = 1;
     FILE* wav = nullptr;
     uint64_t wav_frames = 0, png_count = 0;
-    std::vector<uint32_t> canvas;
+    std::vector<uint32_t> canvas, placed;
     std::vector<Step> steps;
     size_t next_step = 0;
     uint16_t held[4] = {0, 0, 0, 0};
@@ -158,19 +160,19 @@ void vb_capture_present(const uint32_t* argb, int w, int h,
                         int dx, int dy, int dw, int dh, uint32_t frame) {
     if (g.out_dir.empty() || !argb || w <= 0 || h <= 0 || !vb_capture_frame_wanted(frame)) return;
     const int W = g.width, H = g.height;
-    std::fill(g.canvas.begin(), g.canvas.end(), 0xFF000000u);
-    if (dw <= 0 || dh <= 0) { dx = 0; dy = 0; dw = W; dh = H; }
-    for (int y = 0; y < dh; ++y) {
-        const int oy = dy + y;
-        if (oy < 0 || oy >= H) continue;
-        const uint32_t* srow = argb + (size_t)((int64_t)y * h / dh) * (size_t)w;
-        uint32_t* drow = &g.canvas[(size_t)oy * (size_t)W];
-        for (int x = 0; x < dw; ++x) {
-            const int ox = dx + x;
-            if (ox < 0 || ox >= W) continue;
-            drow[ox] = srow[(int64_t)x * w / dw] | 0xFF000000u;
-        }
+    // The window path's placement (vb_host_layout) always lies inside the
+    // drawable; anything else means "fill the canvas".
+    if (dw <= 0 || dh <= 0 || dx < 0 || dy < 0 || dx + dw > W || dy + dh > H) {
+        dx = 0; dy = 0; dw = W; dh = H;
     }
+    // recomp-presentation-core scales the picture into the placed rectangle
+    // (nearest sampling, opaque alpha); the canvas around it stays black.
+    g.placed.resize((size_t)dw * (size_t)dh);
+    rp_capture_argb(argb, w, h, w, g.placed.data(), dw, dh);
+    std::fill(g.canvas.begin(), g.canvas.end(), 0xFF000000u);
+    for (int y = 0; y < dh; ++y)
+        std::copy_n(&g.placed[(size_t)y * (size_t)dw], (size_t)dw,
+                    &g.canvas[(size_t)(dy + y) * (size_t)W + (size_t)dx]);
     char path[1200];
     std::snprintf(path, sizeof(path), "%s/frame_%06u.png", g.out_dir.c_str(), frame);
     if (vb_write_png_32bpp(path, W, H, g.canvas.data()) != 0)

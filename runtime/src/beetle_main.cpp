@@ -5,13 +5,18 @@
  * same JSON wire protocol on different ports (vb-runtime on 4390,
  * vb-beetle on 4391).
  *
- * The pacing-loop shape is conceptually from psxrecomp/runtime/src/
- * beetle_main.cpp — SDL_GetPerformanceCounter deadline-based pacing,
- * TAB-for-turbo. Everything else (window dimensions, button mapping,
- * arg surface, debug port default) is VB-specific.
+ * Host presentation uses recomp-presentation-core, like vb-runtime: the
+ * borrowed-renderer SDL2 backend for uploads, the shared output layout and
+ * the rational frame pacer at the exact 20 MHz / (259*384*4) field rate.
+ * TAB skips pacing (turbo). Window dimensions, button mapping, argument
+ * surface and debug port default are VB-specific.
  */
 
 #include <SDL.h>
+#include <retro_presentation/pacing.h>
+#include <retro_presentation/sdl2.h>
+
+#include "host_layout.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -42,7 +47,20 @@ static constexpr int VB_BASE_W = 384;
 static constexpr int VB_BASE_H = 224;
 static constexpr int VB_MAX_FB_W = 1024;
 static constexpr int VB_MAX_FB_H = 448;
-static constexpr double VB_FRAME_HZ = 50.27;
+static constexpr uint32_t VB_FRAME_CYCLES = 259u * 384u * 4u;
+static constexpr uint32_t VB_CPU_HZ = 20000000u;
+
+/* Host-owned wait for a pacer deadline; one counter read per iteration. */
+static void wait_until(Uint64 deadline, Uint64 frequency) {
+    for (;;) {
+        const Uint64 now = SDL_GetPerformanceCounter();
+        if (now >= deadline) return;
+        const Uint64 ms = (deadline - now) * 1000 / frequency;
+        if (ms < 2) break;
+        SDL_Delay((Uint32)(ms - 1));
+    }
+    while (SDL_GetPerformanceCounter() < deadline) { /* spin the remainder */ }
+}
 
 
 static uint16_t pad_from_keyboard(void) {
@@ -149,7 +167,7 @@ int main(int argc, char** argv) {
 
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
-    SDL_Texture* tex = nullptr;
+    RpSdl2* presenter = nullptr;
 
     if (!headless) {
         if (SDL_Init(SDL_INIT_VIDEO) != 0) {
@@ -180,11 +198,10 @@ int main(int argc, char** argv) {
             vb_beetle_shutdown();
             return 1;
         }
-        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
-                                SDL_TEXTUREACCESS_STREAMING,
-                                VB_MAX_FB_W, VB_MAX_FB_H);
-        if (!tex) {
-            std::fprintf(stderr, "SDL_CreateTexture failed: %s\n",
+        presenter = rp_sdl2_create(ren, SDL_PIXELFORMAT_ARGB8888,
+                                   VB_BASE_W, VB_BASE_H, 0);
+        if (!presenter) {
+            std::fprintf(stderr, "presentation texture creation failed: %s\n",
                          SDL_GetError());
             SDL_DestroyRenderer(ren);
             SDL_DestroyWindow(win);
@@ -201,11 +218,13 @@ int main(int argc, char** argv) {
     }
 
     vb_beetle_debug_set_paused(start_paused);
-    /* Wall-clock pacing to VB native 50.27 Hz. TAB → unlocked turbo. */
-    const double frame_ms = 1000.0 / VB_FRAME_HZ;
-    Uint64 freq = SDL_GetPerformanceFrequency();
-    Uint64 period = (Uint64)((double)freq * (frame_ms / 1000.0));
-    Uint64 deadline = 0;
+    /* Wall-clock pacing at the exact field rate. TAB → unlocked turbo. */
+    const Uint64 freq = SDL_GetPerformanceFrequency();
+    RetroFramePacer pacer{};
+    if (!retro_frame_pacer_init_ratio(&pacer, freq, VB_FRAME_CYCLES, VB_CPU_HZ)) {
+        std::fprintf(stderr, "vb-beetle: frame pacer cannot represent the display rate\n");
+        goto shutdown;
+    }
 
     for (;;) {
         if (!headless) {
@@ -230,52 +249,36 @@ int main(int argc, char** argv) {
             if (vb_beetle_get_framebuffer(&fb, &w, &h) && fb && w && h) {
                 if (w > VB_MAX_FB_W) w = VB_MAX_FB_W;
                 if (h > VB_MAX_FB_H) h = VB_MAX_FB_H;
-                /* Beetle pitches its surface as VB_MAX_FB_W (1024) px
-                 * regardless of the visible width; safe to upload only
-                 * the visible w*h with explicit pitch. */
-                SDL_Rect dirty = { 0, 0, (int)w, (int)h };
-                SDL_UpdateTexture(tex, &dirty, fb, (int)(w * sizeof(uint32_t)));
-                SDL_Rect dst;
+                /* vb_beetle_get_framebuffer() returns the left eye packed
+                 * at its visible width, so the pitch is w pixels. */
+                if (!rp_sdl2_prepare_source(presenter, w, h, 0, nullptr, nullptr)) {
+                    std::fprintf(stderr, "vb-beetle: cannot size presentation texture %ux%u\n", w, h);
+                    goto shutdown;
+                }
+                rp_sdl2_upload(presenter, fb, (int)(w * sizeof(uint32_t)));
                 int win_w = 0, win_h = 0;
                 SDL_GetRendererOutputSize(ren, &win_w, &win_h);
-                /* Letterbox to preserve aspect. */
-                double sx = (double)win_w / w;
-                double sy = (double)win_h / h;
-                double s  = (sx < sy) ? sx : sy;
-                dst.w = (int)(w * s);
-                dst.h = (int)(h * s);
-                dst.x = (win_w - dst.w) / 2;
-                dst.y = (win_h - dst.h) / 2;
+                /* Same placement policy as the runtime's presenters. */
+                const VbHostLayout place = vb_host_layout(win_w, win_h, (int)w, (int)h, false);
+                const SDL_Rect dst = { place.x, place.y, place.width, place.height };
                 SDL_SetRenderDrawColor(ren, 0, 0, 0, 0xFF);
                 SDL_RenderClear(ren);
-                SDL_RenderCopy(ren, tex, &dirty, &dst);
+                rp_sdl2_copy(presenter, rp_sdl2_texture(presenter), nullptr, &dst, (int)w, (int)h, 0);
                 SDL_RenderPresent(ren);
             }
         }
 
-        /* Pacing — TAB skips the wait (turbo). */
+        /* Pacing — TAB skips the wait (turbo) without banking deadlines. */
         if (!headless) {
             const Uint8* keys = SDL_GetKeyboardState(nullptr);
-            if (keys && keys[SDL_SCANCODE_TAB]) continue;
+            if (keys && keys[SDL_SCANCODE_TAB]) { retro_frame_pacer_reset(&pacer); continue; }
         }
-        Uint64 now = SDL_GetPerformanceCounter();
-        if (deadline == 0 || now >= deadline + period * 3) {
-            deadline = now + period;
-        } else {
-            while (SDL_GetPerformanceCounter() < deadline) {
-                Uint64 left = deadline - SDL_GetPerformanceCounter();
-                Uint64 ms = (left * 1000) / freq;
-                if (ms >= 2) SDL_Delay((Uint32)(ms - 1));
-                else break;
-            }
-            while (SDL_GetPerformanceCounter() < deadline) { /* spin */ }
-            deadline += period;
-        }
+        wait_until(retro_frame_pacer_deadline(&pacer, SDL_GetPerformanceCounter()), freq);
     }
 
 shutdown:
     vb_beetle_debug_server_stop();
-    if (tex) SDL_DestroyTexture(tex);
+    rp_sdl2_destroy(presenter);  /* before its renderer */
     if (ren) SDL_DestroyRenderer(ren);
     if (win) SDL_DestroyWindow(win);
     if (!headless) SDL_Quit();

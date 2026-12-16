@@ -1,13 +1,9 @@
-/* png_write.h — minimal, dependency-free 32bpp PNG writer.
+/* png_write.h - the engine's 32bpp PNG writer contract.
  *
- * Shared by the runtime and oracle screenshot commands so both
- * processes emit comparable PNGs (replaces the old BMP writers).
- *
- * The encoder writes an 8-bit RGBA (PNG colour type 6), top-down
- * image from an ARGB (0xAARRGGBB) pixel buffer. Compression uses
- * zlib "stored" (uncompressed) deflate blocks — no libz/libpng link
- * dependency, at the cost of a slightly larger file. Frame dumps are
- * one-shot debug artifacts, so size does not matter.
+ * Shared by the runtime and oracle screenshot commands, headless capture and
+ * tile dumps so every process emits comparable PNGs. Encoding is delegated to
+ * recomp-presentation-core's dependency-free writer; the file is an 8-bit
+ * RGBA (colour type 6), top-down image from 0xAARRGGBB pixels, alpha kept.
  */
 #ifndef VB_PNG_WRITE_H
 #define VB_PNG_WRITE_H

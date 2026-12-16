@@ -3,7 +3,7 @@
  * Drives the recompiled cart in a step-budget dispatch loop, ticks
  * device emulation (timer + VIP) by the cycle delta consumed each
  * pass, services the TCP debug server, and (when SDL2 is available)
- * presents the latest VIP framebuffer at 50.27 Hz with keyboard
+ * presents the latest VIP framebuffer at 50.2735 Hz with keyboard
  * input feeding vb_input_set_pad.
  */
 #include <chrono>
@@ -50,6 +50,7 @@ static double process_cpu_seconds() {
 #include "host.h"
 #include "png_write.h"
 #include "headless_capture.h"
+#include "host_layout.hpp"
 #include "cpu_state.h"
 #include "v810_interpreter.h"
 #include "debug_server.h"
@@ -78,6 +79,9 @@ static int can_pause_session(){return !vb_netplay_enabled() && vb_game_host_can_
 
 #if VB_RUNTIME_HAVE_SDL
 #  include <SDL.h>
+#  include <retro_presentation/pacing.h>
+#  include <retro_presentation/sdl2.h>
+#  include "host_audio.h"
 #  include "sdl_window.h"
 #  ifndef VB_GPU_RASTER
 #    define VB_GPU_RASTER 0
@@ -164,11 +168,13 @@ static void print_help(const char* argv0) {
  * (eye 0 / left); --stereo opt-in stacks both eyes vertically. */
 static constexpr int VB_RT_EYE_W = 384;
 static constexpr int VB_RT_EYE_H = 224;
-static constexpr double VB_RT_FRAME_HZ = 50.27;
+/* Exact display rate: one field is 259*384*4 cycles of the 20 MHz CPU
+ * (50.2735 Hz). Host pacing uses this ratio, not a rounded float. */
+static constexpr uint32_t VB_RT_FRAME_CYCLES = 259u * 384u * 4u;
+static constexpr uint32_t VB_RT_CPU_HZ = 20000000u;
 static constexpr int VB_RT_WIN_SCALE = 2;   /* legibility default */
 
-static std::atomic<int> s_runtime_audio_volume{100};
-static std::atomic<bool> s_state_modal{false};
+static bool s_state_modal;
 static bool s_lobby_requested;
 static unsigned s_history_interval=1;
 /* Presentation decisions for one frame's CPU picture (the portable presenter's
@@ -197,6 +203,19 @@ static int vb_capture_host(const char* path, void* context) {
     }
     return vb_write_png_32bpp(path, frame->width, frame->height, frame->pixels);
 }
+/* Host-owned wait for a recomp-presentation-core pacer deadline. Reads the
+ * counter once per iteration, so a deadline crossed between reads can never
+ * underflow into an enormous SDL_Delay. */
+static void vb_host_wait_until(Uint64 deadline, Uint64 frequency) {
+    for (;;) {
+        const Uint64 now = SDL_GetPerformanceCounter();
+        if (now >= deadline) return;
+        const Uint64 ms = (deadline - now) * 1000 / frequency;
+        if (ms < 2) break;
+        SDL_Delay((Uint32)(ms - 1));
+    }
+    while (SDL_GetPerformanceCounter() < deadline) { /* spin the remainder */ }
+}
 static int vb_inject_host_input(int device,int value,int pressed,int repeat,void* context) {
     SDL_Event event{};
     if(!device) {
@@ -215,10 +234,10 @@ static int vb_inject_host_input(int device,int value,int pressed,int repeat,void
 #if defined(RECOMP_LAUNCHER)
 struct VbRuntimeUiContext {
     SDL_Window* window;
-    SDL_Texture* texture;
-    SDL_AudioDeviceID audio;
+    RpSdl2* presenter;
     int window_scale;
     int linear_filter;
+    int integer_scale;
     int audio_enabled;
     int volume;
 };
@@ -253,6 +272,7 @@ static int vb_runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int*
              : (flags & SDL_WINDOW_FULLSCREEN) ? 2 : 0;
     } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_WINDOW_SCALE) == 0) *out = c->window_scale;
     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER) == 0) *out = c->linear_filter;
+    else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_INTEGER_SCALE) == 0) *out = c->integer_scale;
     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_RESOLUTION_SCALE) == 0) *out = vb_host_config.internal_scale;
     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_AUDIO) == 0) *out = c->audio_enabled;
     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VOLUME) == 0) *out = c->volume;
@@ -283,22 +303,22 @@ static int vb_runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int 
     } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_WINDOW_SCALE) == 0) {
         c->window_scale = value < 1 ? 1 : value > 6 ? 6 : value;
         int w = 0, h = 0;
-        SDL_QueryTexture(c->texture, nullptr, nullptr, &w, &h);
+        SDL_QueryTexture(rp_sdl2_texture(c->presenter), nullptr, nullptr, &w, &h);
         SDL_SetWindowSize(c->window, w * c->window_scale, h * c->window_scale);
     } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER) == 0) {
         c->linear_filter = value != 0;
-#if SDL_VERSION_ATLEAST(2, 0, 12)
-        SDL_SetTextureScaleMode(c->texture, c->linear_filter ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
-#endif
+        rp_sdl2_set_linear(c->presenter, c->linear_filter);
+    } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_INTEGER_SCALE) == 0) {
+        c->integer_scale = value != 0;
     } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_RESOLUTION_SCALE) == 0) {
         if(value<1 || value>64)return 0;
         vb_host_config.internal_scale=value;
     } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_AUDIO) == 0) {
         c->audio_enabled = value != 0;
-        if (c->audio) SDL_PauseAudioDevice(c->audio, c->audio_enabled ? 0 : 1);
+        vb_host_audio_set_enabled(c->audio_enabled);
     } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VOLUME) == 0) {
         c->volume = value < 0 ? 0 : value > 100 ? 100 : value;
-        s_runtime_audio_volume = c->volume;
+        vb_host_audio_set_volume(c->volume);
     } else if (std::strcmp(item->key, "history.enabled") == 0 || std::strcmp(item->key, "history.depth") == 0) {
         if(vb_netplay_enabled())return 0;
         const bool enabled=std::strcmp(item->key,"history.enabled")==0?value!=0:vb_host_config.rewind!=0;
@@ -313,6 +333,7 @@ static int vb_runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int 
     } else return 0;
     vb_host_config.scale = c->window_scale;
     vb_host_config.filter = c->linear_filter;
+    vb_host_config.integer_scale = c->integer_scale;
     vb_host_config.audio = c->audio_enabled;
     vb_host_config.volume = c->volume;
     const Uint32 flags = SDL_GetWindowFlags(c->window);
@@ -557,30 +578,6 @@ static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_
 #endif
 }
 #endif  /* VB_RUNTIME_HAVE_SDL */
-
-#if VB_RUNTIME_HAVE_SDL
-/* SDL audio callback. Runs on SDL's audio thread; pulls the VSU
- * ring buffer into the device buffer. `vb_vsu_pull_samples` pads
- * with silence when the producer is starved, so brief stalls
- * (TCP-blocked main loop) just produce a momentary quiet rather
- * than a buzzing underrun.
- *
- * `stream` is byte-addressed; we want int16 stereo frames so each
- * SDL "byte" pair is one int16 channel sample. The audio spec
- * below sets `format = AUDIO_S16SYS`, `channels = 2`. */
-static void vb_sdl_audio_cb(void* /*ud*/, Uint8* stream, int len) {
-    const size_t n_frames = (size_t)len / (2 * sizeof(int16_t));
-    vb_vsu_pull_samples((int16_t*)stream, n_frames);
-    if(s_state_modal.load(std::memory_order_relaxed) || vb_netplay_in_resim()){std::memset(stream,0,(size_t)len);return;}
-    const int volume = s_runtime_audio_volume.load(std::memory_order_relaxed);
-    if (volume < 100) {
-        int16_t* samples = reinterpret_cast<int16_t*>(stream);
-        const size_t count = (size_t)len / sizeof(int16_t);
-        for (size_t i = 0; i < count; ++i)
-            samples[i] = (int16_t)((int)samples[i] * volume / 100);
-    }
-}
-#endif
 
 /* Exit report for the counted interpreter fallback. Each miss entry is the PC
  * where generated code had no route (or a withdrawn one): a coverage lead. */
@@ -947,18 +944,16 @@ int main(int argc, char** argv) {
 #if VB_RUNTIME_HAVE_SDL
     SDL_Window*       win = nullptr;
     SDL_Renderer*     ren = nullptr;
-    SDL_Texture*      tex = nullptr;
-    SDL_Texture*      state_tex = nullptr;
+    RpSdl2*           presenter = nullptr;        /* game picture upload/copy */
+    RpSdl2*           state_presenter = nullptr;  /* state browser panel */
     VbVipGpuRaster gpu_raster;
     uint64_t gpu_cpu_present_fallbacks=0;
     uint16_t menu_blocked_pad=0,previous_gesture=0;
     int held_menu_direction=0;
     Uint32 next_menu_repeat=0;
-    SDL_AudioDeviceID aud = 0;
+    bool              audio_open = false;
     Uint64            sdl_freq = 0;
-    Uint64            sdl_period = 0;
-    bool              was_turbo = false;
-    Uint64            sdl_deadline = 0;
+    RetroFramePacer   pacer{};
     int initial_display_mode = vb_stereo_mode();
     if (stereo && initial_display_mode == VB_STEREO_SINGLE) initial_display_mode = VB_STEREO_STACKED;
     int               tex_w = initial_display_mode == VB_STEREO_SIDE_BY_SIDE ? VB_RT_EYE_W * 2 : VB_RT_EYE_W;
@@ -1028,12 +1023,13 @@ int main(int argc, char** argv) {
         SDL_DestroyRenderer(ren);SDL_DestroyWindow(win);SDL_Quit();return 3;
     }
     if (!headless) {
-        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
-                                SDL_TEXTUREACCESS_STREAMING,
-                                tex_w, tex_h);
-        state_tex=SDL_CreateTexture(ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,768,448);
-        if (!tex || !state_tex) {
-            std::fprintf(stderr, "vb-runtime: SDL_CreateTexture failed: %s\n",
+        /* recomp-presentation-core's borrowed-renderer backend owns the
+         * upload textures; the state panel keeps SDL's default filtering. */
+        presenter = rp_sdl2_create(ren, SDL_PIXELFORMAT_ARGB8888, tex_w, tex_h,
+                                   vb_host_config.filter ? 1 : 0);
+        state_presenter = rp_sdl2_create(ren, SDL_PIXELFORMAT_ARGB8888, 768, 448, -1);
+        if (!presenter || !state_presenter) {
+            std::fprintf(stderr, "vb-runtime: presentation texture creation failed: %s\n",
                          SDL_GetError());
             headless = true;
             explicit_headless = true;
@@ -1042,55 +1038,45 @@ int main(int argc, char** argv) {
     if (!headless) {
         sdl_freq = SDL_GetPerformanceFrequency();
         vb_debug_server_set_host_input(vb_inject_host_input,win);
-        const double frame_ms = 1000.0 / VB_RT_FRAME_HZ;
-        sdl_period = (Uint64)((double)sdl_freq * (frame_ms / 1000.0));
+        if (!retro_frame_pacer_init_ratio(&pacer, sdl_freq, VB_RT_FRAME_CYCLES, VB_RT_CPU_HZ))
+            vb_stub_abort_simple("host frame pacer cannot represent the display rate", (uint32_t)sdl_freq);
         int window_width = 0, window_height = 0;
         SDL_GetWindowSize(win, &window_width, &window_height);
         const char* display_name = initial_display_mode == VB_STEREO_STACKED ? "left eye above right"
             : initial_display_mode == VB_STEREO_ANAGLYPH ? "red/cyan anaglyph"
             : initial_display_mode == VB_STEREO_SIDE_BY_SIDE ? "left eye beside right" : "single eye";
-        std::printf("vb-runtime: SDL window %dx%d at %.2f Hz (%s)\n",
+        std::printf("vb-runtime: SDL window %dx%d at %.4f Hz (%s)\n",
                     window_width, window_height,
-                    VB_RT_FRAME_HZ,
+                    (double)VB_RT_CPU_HZ / VB_RT_FRAME_CYCLES,
                     display_name);
         std::fflush(stdout);
 
-        /* Audio device. Failure is non-fatal â€” the window keeps
-         * running with the cart's writes accumulating into the VSU
-         * ring but no sound out. */
-        s_runtime_audio_volume = vb_host_config.volume;
-#if SDL_VERSION_ATLEAST(2, 0, 12)
-        SDL_SetTextureScaleMode(tex, vb_host_config.filter ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
-#endif
-        SDL_AudioSpec want;
-        std::memset(&want, 0, sizeof(want));
-        want.freq     = VSU_OUTPUT_HZ;
-        want.format   = AUDIO_S16SYS;
-        want.channels = 2;
-        want.samples  = 1024;            /* ~23 ms @ 44.1 kHz */
-        want.callback = vb_sdl_audio_cb;
-        SDL_AudioSpec have;
-        aud = capture_mode ? 0 : SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-        if (aud == 0) {
+        /* Audio device. Failure is non-fatal: the window keeps running and
+         * the VSU keeps synthesizing into its observation ring, with no
+         * sound delivered. Capture mode records that stream directly. */
+        audio_open = !capture_mode && vb_host_audio_open(vb_host_config.audio, vb_host_config.volume);
+        if (!audio_open) {
             if(measure_runtime) return 3;
-            std::fprintf(stderr,
-                "vb-runtime: SDL_OpenAudioDevice failed: %s "
-                "(continuing without audio)\n", SDL_GetError());
+            if(!capture_mode)
+                std::fprintf(stderr, "vb-runtime: audio device unavailable: %s "
+                             "(continuing without audio)\n", vb_host_audio_error());
         } else {
-            SDL_PauseAudioDevice(aud, vb_host_config.audio ? 0 : 1);
-            std::printf("vb-runtime: SDL audio at %d Hz, %d-frame "
-                        "buffer (%s)\n", have.freq, have.samples, SDL_GetCurrentAudioDriver());
+            VbHostAudioStats audio_stats{};
+            vb_host_audio_stats(&audio_stats);
+            std::printf("vb-runtime: audio %d Hz VSU -> %d Hz device, %d-frame buffer "
+                        "(%s, recomp-audio-core gba profile)\n", audio_stats.source_hz,
+                        audio_stats.device_hz, audio_stats.device_frames, vb_host_audio_driver());
             std::fflush(stdout);
+            vb_debug_server_set_host_audio(vb_host_audio_stats_json);
         }
 #if defined(RECOMP_LAUNCHER)
         runtime_ui_context.window = win;
-        runtime_ui_context.texture = tex;
-        runtime_ui_context.audio = aud;
+        runtime_ui_context.presenter = presenter;
         runtime_ui_context.window_scale = vb_host_config.scale;
         runtime_ui_context.linear_filter = vb_host_config.filter;
-        runtime_ui_context.audio_enabled = aud != 0 && vb_host_config.audio;
+        runtime_ui_context.integer_scale = vb_host_config.integer_scale;
+        runtime_ui_context.audio_enabled = audio_open && vb_host_config.audio;
         runtime_ui_context.volume = vb_host_config.volume;
-        s_runtime_audio_volume = vb_host_config.volume;
         RecompRuntimeUiStandardConfig runtime_ui_config = {};
         runtime_ui_config.menu.title = "Virtual Boy Recompiled";
         runtime_ui_config.menu.subtitle = "Runtime settings";
@@ -1104,6 +1090,7 @@ int main(int argc, char** argv) {
         runtime_ui_config.features = RECOMP_RUNTIME_UI_STANDARD_FULLSCREEN |
             RECOMP_RUNTIME_UI_STANDARD_WINDOW_SCALE |
             RECOMP_RUNTIME_UI_STANDARD_LINEAR_FILTER |
+            RECOMP_RUNTIME_UI_STANDARD_INTEGER_SCALE |
             RECOMP_RUNTIME_UI_STANDARD_RESOLUTION_SCALE |
             RECOMP_RUNTIME_UI_STANDARD_AUDIO |
             RECOMP_RUNTIME_UI_STANDARD_VOLUME |
@@ -1183,9 +1170,7 @@ int main(int argc, char** argv) {
     }
     vb_state_bind(&cpu, &dispatch_pc, &last_frame_cycles,
 #if VB_RUNTIME_HAVE_SDL
-        [](void* p) { if (p) SDL_LockAudioDevice((SDL_AudioDeviceID)(uintptr_t)p); },
-        [](void* p) { if (p) SDL_UnlockAudioDevice((SDL_AudioDeviceID)(uintptr_t)p); },
-        (void*)(uintptr_t)aud
+        vb_host_audio_lock, vb_host_audio_unlock, nullptr
 #else
         nullptr, nullptr, nullptr
 #endif
@@ -1270,7 +1255,7 @@ int main(int argc, char** argv) {
             history_frame = UINT32_MAX;
             vb_state_ui_sync();
 #if VB_RUNTIME_HAVE_SDL
-            sdl_deadline = 0;
+            retro_frame_pacer_reset(&pacer);
 #endif
         }
 
@@ -1398,10 +1383,12 @@ int main(int argc, char** argv) {
             bool modal=vb_state_ui_mode()!=0;
             if((was_modal||closed_modal)&&!modal)menu_blocked_pad|=physical;
             menu_blocked_pad&=physical;
-            if(modal && !s_state_modal.exchange(true) && aud) {
-                SDL_LockAudioDevice(aud);vb_vsu_discard_playback();SDL_UnlockAudioDevice(aud);
+            if(modal!=s_state_modal) {
+                // Silence and drop buffered audio while the state browser is
+                // open; delivery restarts behind a fresh startup gate.
+                s_state_modal=modal;
+                vb_host_audio_set_muted(modal);
             }
-            if(!modal)s_state_modal=false;
             if (sdl_quit) break;
         }
 #endif
@@ -1495,20 +1482,13 @@ int main(int argc, char** argv) {
             if (side_by_side) view_width *= 2;
             if (stacked) view_height *= 2;
             if (view_width != tex_w || view_height != tex_h) {
-                SDL_Texture* resized = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
-                    SDL_TEXTUREACCESS_STREAMING, view_width, view_height);
-                if (!resized) vb_stub_abort("cannot resize presentation texture", cpu.pc, view_width);
-                SDL_DestroyTexture(tex); tex = resized; tex_w = view_width;tex_h=view_height;
+                if (!rp_sdl2_resize(presenter, view_width, view_height))
+                    vb_stub_abort("cannot resize presentation texture", cpu.pc, view_width);
+                tex_w = view_width;tex_h=view_height;
                 tex_storage.resize(size_t(tex_w)*tex_h*(anaglyph?2u:1u));tex_pixels=tex_storage.data();
                 host_capture.pixels=tex_pixels;
                 host_capture.width = tex_w;
                 host_capture.height=tex_h;
-#if SDL_VERSION_ATLEAST(2, 0, 12)
-                SDL_SetTextureScaleMode(tex, vb_host_config.filter ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
-#endif
-#if defined(RECOMP_LAUNCHER)
-                runtime_ui_context.texture = tex;
-#endif
             }
             // The second eye is temporary when composing into one anaglyph
             // image. A live toggle can change storage without resizing texture.
@@ -1536,7 +1516,8 @@ int main(int argc, char** argv) {
             const bool qualified_gpu=use_gpu && gpu_raster.initialize(win);
             if (!vb_state_ui_mode()) vb_vip_raster_set_active(qualified_gpu);
             const bool gpu_presented=qualified_gpu && gpu_raster.present_current(win,vb_vip_display_fb()&1,both_eyes,
-                (unsigned)vb_host_config.internal_scale,win_w,win_h,!measure_runtime,side_by_side);
+                (unsigned)vb_host_config.internal_scale,win_w,win_h,!measure_runtime,side_by_side,
+                vb_host_config.integer_scale!=0);
             if(gpu_presented) {
                 ++s_cpu_pictures_skipped;
                 host_capture={tex_pixels,tex_w,tex_h,picture,tex_pixels};
@@ -1548,25 +1529,20 @@ int main(int argc, char** argv) {
             }
             int output_w=tex_w,output_h=tex_h;
             const uint32_t* output=tex_pixels;
-            SDL_Texture* output_texture=tex;
+            RpSdl2* output_presenter=presenter;
             if(vb_state_ui_mode()) {
-                output=vb_state_ui_render(&output_w,&output_h);output_texture=state_tex;
+                output=vb_state_ui_render(&output_w,&output_h);output_presenter=state_presenter;
             }
             host_capture={output,output_w,output_h,{},nullptr};
             ++gpu_cpu_present_fallbacks;
             if(gpu_pass_timing)gpu_raster.legacy_begin(win,ren);
-            SDL_UpdateTexture(output_texture, nullptr, output,
-                              output_w * (int)sizeof(uint32_t));
+            if(!rp_sdl2_prepare_source(output_presenter,(unsigned)output_w,(unsigned)output_h,0,nullptr,nullptr))
+                vb_stub_abort("cannot size presentation texture", cpu.pc, output_w);
+            rp_sdl2_upload(output_presenter, output, output_w * (int)sizeof(uint32_t));
             if(gpu_pass_timing)gpu_raster.legacy_source(uint64_t(output_w)*output_h*sizeof(uint32_t));
 
-            double sx = (double)win_w / output_w;
-            double sy = (double)win_h / output_h;
-            double s  = (sx < sy) ? sx : sy;
-            SDL_Rect dst;
-            dst.w = (int)(output_w * s);
-            dst.h = (int)(output_h * s);
-            dst.x = (win_w - dst.w) / 2;
-            dst.y = (win_h - dst.h) / 2;
+            const VbHostLayout place=vb_host_layout(win_w,win_h,output_w,output_h,vb_host_config.integer_scale!=0);
+            SDL_Rect dst{place.x,place.y,place.width,place.height};
 
             if (capture_mode && cpu.frame != last_captured_frame) {
                 last_captured_frame = cpu.frame;
@@ -1581,51 +1557,27 @@ int main(int argc, char** argv) {
             }
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 0xFF);
             SDL_RenderClear(ren);
-            SDL_RenderCopy(ren, output_texture, nullptr, &dst);
+            rp_sdl2_copy(output_presenter, rp_sdl2_texture(output_presenter), nullptr, &dst,
+                         output_w, output_h, 0);
             if(gpu_pass_timing)gpu_raster.legacy_end(ren);
             SDL_RenderPresent(ren);
             }
 
-            /* Pace to VB_RT_FRAME_HZ â€” TAB skips the wait (turbo). */
+            /* Pace to the exact field rate with recomp-presentation-core's
+             * rational pacer; TAB skips the wait (turbo). */
             const Uint8* keys = SDL_GetKeyboardState(nullptr);
-            const bool turbo = measure_runtime || capture_mode || (keys && keys[SDL_SCANCODE_TAB]);
-            if (was_turbo && !turbo && aud) {
-                /* Turbo advances sound synthesis ahead of the audio device.
-                 * Returning to real time cannot drain that lead: production
-                 * and playback now advance at the same rate. Resume from the
-                 * current picture instead of playing the old turbo backlog. */
-                SDL_LockAudioDevice(aud);
-                vb_vsu_discard_playback();
-                SDL_UnlockAudioDevice(aud);
-            }
-            was_turbo = turbo;
-            Uint64 now = SDL_GetPerformanceCounter();
-            if (sdl_deadline == 0 || now >= sdl_deadline + sdl_period * 3) {
-                /* Either first present or we fell badly behind; resync. */
-                sdl_deadline = now + sdl_period;
-            } else if (!turbo) {
-                /* Read the perf counter ONCE per iteration. The old code read
-                 * it in the while-condition AND again in `left = deadline -
-                 * counter`; if the counter crossed the deadline between those
-                 * two reads, the unsigned subtraction underflowed to ~1.8e19,
-                 * giving SDL_Delay() a ~49-day argument â€” a permanent freeze
-                 * ("Not Responding"). Idle windowed runs present every frame,
-                 * so over time the race was inevitable. (Same bug class as
-                 * psxrecomp's freeze_heartbeat note.) */
-                for (;;) {
-                    Uint64 n2 = SDL_GetPerformanceCounter();
-                    if (n2 >= sdl_deadline) break;          /* n2 < deadline â‡’ no underflow */
-                    Uint64 left = sdl_deadline - n2;
-                    Uint64 ms = (left * 1000) / sdl_freq;
-                    if (ms >= 2) SDL_Delay((Uint32)(ms - 1));
-                    else break;
-                }
-                while (SDL_GetPerformanceCounter() < sdl_deadline) { /* spin remainder */ }
-                sdl_deadline += sdl_period;
-            } else {
+            const bool user_turbo = keys && keys[SDL_SCANCODE_TAB];
+            const bool turbo = measure_runtime || capture_mode || user_turbo;
+            /* Deliver this field's VSU PCM to the audio bridge. Turbo discards
+             * it, so returning to real time never plays a turbo backlog; a
+             * finite measurement keeps the real delivery work in its frames. */
+            if (audio_open) vb_host_audio_feed(!user_turbo);
+            if (turbo) {
                 // Turbo must not accumulate future deadlines: releasing Tab
                 // would otherwise sleep away every frame advanced at turbo speed.
-                sdl_deadline = SDL_GetPerformanceCounter() + sdl_period;
+                retro_frame_pacer_reset(&pacer);
+            } else {
+                vb_host_wait_until(retro_frame_pacer_deadline(&pacer, SDL_GetPerformanceCounter()), sdl_freq);
             }
         }
 #endif
@@ -1634,6 +1586,13 @@ int main(int argc, char** argv) {
     vb_capture_finish();
     vb_watchdog_stop();
     print_fallback_report();
+#if VB_RUNTIME_HAVE_SDL
+    if (audio_open) {
+        char audio_report[512];
+        vb_host_audio_stats_json(audio_report, sizeof(audio_report));
+        std::printf("vb-runtime: audio delivery %s\n", audio_report);
+    }
+#endif
     if (benchmark_frames) {
         if(cpu.frame!=benchmark_frames || benchmark_seconds<=0) {
             std::fprintf(stderr,"Finite runtime stopped before completion: frame=%u target=%u seconds=%.9f\n",
@@ -1753,10 +1712,11 @@ int main(int argc, char** argv) {
 
 #if VB_RUNTIME_HAVE_SDL
     s_controllers.close();
-    if (aud) { SDL_PauseAudioDevice(aud, 1); SDL_CloseAudioDevice(aud); }
+    vb_debug_server_set_host_audio(nullptr);
+    vb_host_audio_close();
     vb_vip_raster_set_active(0);gpu_raster.reset();
-    if (tex) SDL_DestroyTexture(tex);
-    if (state_tex) SDL_DestroyTexture(state_tex);
+    rp_sdl2_destroy(presenter);        /* before its renderer */
+    rp_sdl2_destroy(state_presenter);
     if (ren) SDL_DestroyRenderer(ren);
     if (win) SDL_DestroyWindow(win);
     if (!headless) SDL_Quit();

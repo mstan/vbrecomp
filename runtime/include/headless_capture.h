@@ -42,7 +42,8 @@ void vb_capture_size(int* width, int* height);
 int vb_capture_frame_wanted(uint32_t frame);
 
 /* `argb` is the presented w*h picture; (dx,dy,dw,dh) is where the window path
- * places it inside the canvas. Nearest sampling, black elsewhere. */
+ * places it inside the canvas (vb_host_layout). recomp-presentation-core's
+ * capture fit scales it into that rectangle; black elsewhere. */
 void vb_capture_present(const uint32_t* argb, int w, int h,
                         int dx, int dy, int dw, int dh, uint32_t frame);
 
