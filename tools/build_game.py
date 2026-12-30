@@ -25,6 +25,10 @@ def main():
     p.add_argument('--jobs', type=int, default=3)
     p.add_argument('--toolchain', type=Path)
     p.add_argument('--arch', choices=['arm64', 'x86_64', 'universal'])
+    p.add_argument('--visual-remix', action='store_true',
+                   help='build the optional Visual Remix adapter (docs/VISUAL_REMIX.md)')
+    p.add_argument('--remix-core-dir', type=Path,
+                   help='remix core source tree to link; implies --visual-remix')
     args = p.parse_args()
     if args.jobs < 1:
         p.error('--jobs must be positive')
@@ -54,6 +58,9 @@ def main():
                  '-DVBRECOMP_UI=' + ('OFF' if args.no_ui else 'ON'),
                  '-DPython3_EXECUTABLE=' + sys.executable,
                  '-DBEETLE_VB_ROOT=' + str(build / 'oracle-not-requested')]
+    remix_core = args.remix_core_dir.resolve(strict=True) if args.remix_core_dir else None
+    configure += ['-DVBRECOMP_VISUAL_REMIX=' + ('ON' if args.visual_remix or remix_core else 'OFF'),
+                  '-DRECOMP_REMIX_CORE_DIR=' + (str(remix_core) if remix_core else '')]
     if data.get('ui_option'):
         configure.append('-D' + data['ui_option'] + '=' + ('OFF' if args.no_ui else 'ON'))
     if data.get('rom_option'):

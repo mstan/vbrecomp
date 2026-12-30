@@ -71,6 +71,9 @@ static int can_pause_session(){return !vb_netplay_enabled() && vb_game_host_can_
 #include "timer.h"
 #include "vip.h"
 #include "vip_gpu_raster.h"
+#if VB_VISUAL_REMIX
+#include "vb_remix.h"
+#endif
 #include "vsu.h"
 #include "watchdog.h"
 #include "wram_hash.h"
@@ -185,7 +188,11 @@ struct VbHostPicture {
     bool game_video = false, both_eyes = false, anaglyph = false, side_by_side = false;
     int width = 0, height = 0;
 };
-static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* pixels);
+/* What a composed picture ended up as. An enabled remix package may return a
+ * picture of another size in its own buffer; otherwise this is the caller's. */
+struct VbHostShown { const uint32_t* pixels = nullptr; int width = 0, height = 0; };
+static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* pixels,
+                                    VbHostShown* shown = nullptr);
 /* Host capture of the last presented frame. When the GPU raster presented,
  * the CPU picture was not composed; `pending` composes it into `target` on
  * the first capture request (the guest has not run since that present). */
@@ -501,12 +508,13 @@ static uint16_t pad_from_gamecontroller(bool* out_connected) {
 
 /* Compose the CPU picture: game video, renderer viewport, recolor or the
  * faithful framebuffer, then overrides, anaglyph and the runtime overlay. */
-static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_pixels) {
+static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_pixels,
+                                    VbHostShown* shown) {
     const bool both_eyes = picture.both_eyes, anaglyph = picture.anaglyph;
     const bool side_by_side = picture.side_by_side;
-    const int output_w = picture.width, output_h = picture.height;
-    const int tex_w = side_by_side ? output_w / 2 : output_w;
-    const int tex_h = both_eyes && !anaglyph && !side_by_side ? output_h / 2 : output_h;
+    int output_w = picture.width, output_h = picture.height;
+    int tex_w = side_by_side ? output_w / 2 : output_w;
+    int tex_h = both_eyes && !anaglyph && !side_by_side ? output_h / 2 : output_h;
     uint32_t* output_pixels = tex_pixels;
     static std::vector<uint32_t> side_by_side_planes;
     if (side_by_side) {
@@ -558,6 +566,30 @@ static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_
         }
     }
 
+#if VB_VISUAL_REMIX
+    /* An enabled remix package works on each finished eye picture, before the
+     * eyes are joined and the runtime menu is drawn. One check otherwise. */
+    if (shown && vb_remix::active()) {
+        vb_remix::Picture eyes[vb_remix::kEyes];
+        const int eye_count = both_eyes ? 2 : 1;
+        for (int eye = 0; eye < eye_count; ++eye)
+            eyes[eye] = {tex_pixels + size_t(eye) * tex_w * tex_h, tex_w, tex_h};
+        int remix_w = 0, remix_h = 0;
+        if (uint32_t* remixed = vb_remix::process_eyes(eyes, eye_count, &remix_w, &remix_h)) {
+            /* Same layout as the stock buffer: left picture, then right. */
+            tex_pixels = output_pixels = remixed;
+            tex_w = remix_w; tex_h = remix_h;
+            output_w = side_by_side ? tex_w * 2 : tex_w;
+            output_h = both_eyes && !anaglyph && !side_by_side ? tex_h * 2 : tex_h;
+            if (side_by_side) {
+                static std::vector<uint32_t> remix_side_by_side;
+                remix_side_by_side.resize(size_t(output_w) * output_h);
+                output_pixels = remix_side_by_side.data();
+            }
+        }
+    }
+#endif
+
     if(anaglyph)
         vb_stereo_anaglyph(tex_pixels,tex_pixels+size_t(tex_w)*tex_h,size_t(tex_w)*tex_h);
     if (side_by_side) {
@@ -576,6 +608,7 @@ static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_
                                        output_w, output_h,
                                        output_w * (int)sizeof(uint32_t));
 #endif
+    if (shown) *shown = VbHostShown{tex_pixels, output_w, output_h};
 }
 #endif  /* VB_RUNTIME_HAVE_SDL */
 
@@ -1507,6 +1540,10 @@ int main(int argc, char** argv) {
                 && !vb_recolor_active() && !vb_overrides_active() && !vb_state_ui_mode()
                 && !vb_host_config.filter && !anaglyph
                 && (side_by_side ? tex_w / 2 : tex_w)==384 && !capture_mode;
+#if VB_VISUAL_REMIX
+            /* An enabled remix package needs the CPU picture, like the color renderer. */
+            use_gpu=use_gpu && !vb_remix::active();
+#endif
 #if defined(RECOMP_LAUNCHER)
             use_gpu=use_gpu && !recomp_runtime_ui_is_open(s_runtime_ui);
 #if defined(RECOMP_RUNTIME_UI_HAS_TOAST)
@@ -1522,17 +1559,21 @@ int main(int argc, char** argv) {
                 ++s_cpu_pictures_skipped;
                 host_capture={tex_pixels,tex_w,tex_h,picture,tex_pixels};
             } else {
+            VbHostShown shown{tex_pixels,tex_w,tex_h};
             if (!vb_state_ui_mode()) {
                 if(qualified_gpu)vb_vip_raster_set_active(0);
-                vb_compose_host_picture(picture,tex_pixels);
+                vb_compose_host_picture(picture,tex_pixels,&shown);
                 ++s_cpu_pictures_produced;
             }
-            int output_w=tex_w,output_h=tex_h;
-            const uint32_t* output=tex_pixels;
+            int output_w=shown.width,output_h=shown.height;
+            const uint32_t* output=shown.pixels;
             RpSdl2* output_presenter=presenter;
             if(vb_state_ui_mode()) {
                 output=vb_state_ui_render(&output_w,&output_h);output_presenter=state_presenter;
             }
+            /* A remixed picture may be larger; it keeps the ordinary placement. */
+            const bool remixed=output!=tex_pixels && !vb_state_ui_mode();
+            const int layout_w=remixed?tex_w:output_w,layout_h=remixed?tex_h:output_h;
             host_capture={output,output_w,output_h,{},nullptr};
             ++gpu_cpu_present_fallbacks;
             if(gpu_pass_timing)gpu_raster.legacy_begin(win,ren);
@@ -1541,7 +1582,7 @@ int main(int argc, char** argv) {
             rp_sdl2_upload(output_presenter, output, output_w * (int)sizeof(uint32_t));
             if(gpu_pass_timing)gpu_raster.legacy_source(uint64_t(output_w)*output_h*sizeof(uint32_t));
 
-            const VbHostLayout place=vb_host_layout(win_w,win_h,output_w,output_h,vb_host_config.integer_scale!=0);
+            const VbHostLayout place=vb_host_layout(win_w,win_h,layout_w,layout_h,vb_host_config.integer_scale!=0);
             SDL_Rect dst{place.x,place.y,place.width,place.height};
 
             if (capture_mode && cpu.frame != last_captured_frame) {
@@ -1718,6 +1759,10 @@ int main(int argc, char** argv) {
     vb_debug_server_set_host_audio(nullptr);
     vb_host_audio_close();
     vb_vip_raster_set_active(0);gpu_raster.reset();
+#if VB_VISUAL_REMIX
+    /* The remix goes away while the window and its renderer still exist. */
+    vb_remix::shutdown();
+#endif
     rp_sdl2_destroy(presenter);        /* before its renderer */
     rp_sdl2_destroy(state_presenter);
     if (ren) SDL_DestroyRenderer(ren);
