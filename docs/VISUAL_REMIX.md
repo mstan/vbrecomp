@@ -92,8 +92,9 @@ anaglyph. The adapter works on the eye pictures, before they are joined:
   In single-eye mode only the left context receives pictures.
 - Mode `RECOMP_REMIX_MODE_3D` for both.
 - **Picture and depth.** Each context gets the finished picture of its eye and,
-  with it, the stereo depth of every pixel of that same picture. See "Stereo
-  depth" below. No sprite, layer, draw or HUD list; "Limits and safety" says why.
+  with it, the stereo depth of every pixel of that same picture and the mask of
+  its unlit pixels. See "Stereo depth" and "Black stays black" below. No sprite,
+  layer or draw list; "Limits and safety" says why.
 - The two eyes stay a pair. If the core returns nothing for one eye, or the
   two come back with different sizes, that present shows both eyes unremixed.
 - The remixed eyes are then joined exactly like ordinary ones (the anaglyph mix
@@ -138,7 +139,9 @@ eyes see it. `vb_remix_depth.cpp` turns that into the depth of each pixel.
   screen, is depth 0.125. What stands out of the screen goes down to 0 at -32
   pixels, what lies behind it goes up to 1 at +32. The rule is a choice: the
   hardware gives distances between the eyes, not meters.
-- Pixels no world drew (the backdrop) have depth 1.
+- Pixels no world drew (the backdrop) have depth 1. One that touches a drawn
+  pixel, corners included, takes the nearest depth it touches, so that a core
+  which filters depth does not see the far plane at the edge of the art.
 - Black pixels that a world did draw are part of that world. They cover what is
   behind them, exactly as they do on the hardware.
 - **Flat pictures.** Depth is 0 everywhere, in both eyes, when all drawn pixels
@@ -147,7 +150,27 @@ eyes see it. `vb_remix_depth.cpp` turns that into the depth of each pixel.
   shown, and until the first complete frame after the remix was switched on.
 - Colors play no part in any of this. A color mod changes the picture only.
 
-Why depth and not layers: the layer list of the interface holds 5 layers, a
+## Black stays black
+
+On this display black is not a color. Level 0 of the framebuffer lights no LED,
+so the pixel is simply dark, and games use that: the backdrop is dark, and edges
+and unused strips are hidden in the dark. Fog or light on such a pixel would
+light something the hardware never shows.
+
+The adapter therefore submits every pixel at level 0 in `hud_mask_argb`, the
+protected mask of the interface. The core leaves those pixels as they are and
+works on the lit ones only. The levels come from the displayed framebuffer, or
+from the replay for a wide picture. That holds for flat pictures and for frames
+a game painted itself too. It never looks at the finished color, so a color mod
+does not change which pixels count as unlit. Pictures that are not VIP drawing
+(video, override artwork) have no mask.
+
+A near depth for unlit pixels instead of the mask was tried and is worse: light
+and filters still put a grey edge around the art.
+
+## Why depth and not layers
+
+The layer list of the interface holds 5 layers, a
 frame can use 32 worlds, and one H-bias world, affine world or object group can
 span many depths. Layers would have to merge worlds and would lose the parallax
 inside them. Depth describes every pixel of the finished picture as it is.
@@ -158,17 +181,14 @@ inside them. Depth describes every pixel of the finished picture as it is.
   device, or is saved in a state. TCP `screenshot` without `host` and
   `source_dump` see the unmodified picture. A `host: 1` screenshot and the
   frame capture mode record what the window shows, remix included.
-- **No HUD mask.** Nothing in the hardware state says that a world is a status
+- **No status bar mask.** Only unlit pixels are protected. Nothing in the hardware state says that a world is a status
   bar, and the adapter does not guess from position or colors. A status bar is
   usually drawn at or in front of the screen plane, so it gets a near depth.
 - **No sprite or layer list**, see "Stereo depth".
-- Fog and other distance effects of a package also fill the backdrop, which is
-  black on the Virtual Boy and often most of the picture. Seams can show that
-  the game hides in black: the edge of a black area a world draws, or a strip
-  no world covers. A package for the Virtual Boy should use weak fog.
 - Games that draw into the framebuffer themselves have flat pictures.
 - Tried in one game, Virtual Boy Wario Land: title, opening scenes and the first
-  stage, with one eye, with both eyes, and with its Widescreen and color mods.
+  stage, with one eye, with both eyes, and with its Widescreen and color mods,
+  on macOS and Windows, with a package that uses strong fog.
   Other games are not tested.
 - The depth costs one extra replay per eye and present on the CPU, on top of
   the core. Without an active remix nothing is replayed or captured for it.
@@ -205,13 +225,15 @@ inside them. Depth describes every pixel of the finished picture as it is.
 runs under `ctest`:
 
 - `vb-visual-remix-capture`: a recording core. One context per eye, what each
-  receives, one depth per picture, a flat one when there is none, single-eye presents, other picture sizes,
+  receives, one depth per picture, a flat one when there is none, the unlit
+  mask, single-eye presents, other picture sizes,
   a core that returns a larger or translucent picture, mismatched eyes, a
   declined frame, device loss on either eye, a half-failed activation, and
   shutdown. It links the adapter with nothing else of the runtime.
 - `vb-visual-remix-depth`: the depth from the real replay in `viewport.c`. Each
   kind of world draws a marker, and its depth has to match the distance between
-  the marker in the left and the right picture. Also the displayed buffer and
+  the marker in the left and the right picture. The unlit mask has to match the
+  displayed levels exactly. Also the displayed buffer and
   not the hidden one, a framebuffer changed by the game, flat pictures, and a
   wide picture with moved and added sprites. `vb-viewport-jobs` checks that
   recording parallax changes no other output.

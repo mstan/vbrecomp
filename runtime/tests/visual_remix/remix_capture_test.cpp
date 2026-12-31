@@ -19,6 +19,7 @@ struct RrmxContext {
     int scenes = 0;            // 3D frames since the last picture
     int depth_w = 0, depth_h = 0;
     std::vector<float> depth;
+    const std::uint32_t* mask = nullptr;
     std::vector<std::uint32_t> output;
     int out_w = 0, out_h = 0;
 };
@@ -31,6 +32,7 @@ struct Frame {
     std::size_t stride = 0;
     bool described = false;  // exactly one depth of this size since the last frame
     std::vector<float> depth;
+    const std::uint32_t* mask = nullptr;  // as submitted, not followed
     std::vector<std::uint32_t> pixels;
 };
 
@@ -117,9 +119,10 @@ void rrmx_api_submit_frame_3d(RrmxContext* ctx, const RrmxFrame3D* scene) {
     ctx->depth.clear();
     if (!scene || !scene->depth_01) return;
     // Nothing the Virtual Boy has no fact for.
-    if (scene->hud_mask_argb || scene->draws || scene->draw_count || scene->view_matrix_4x4 ||
+    if (scene->draws || scene->draw_count || scene->view_matrix_4x4 ||
         scene->proj_matrix_4x4)
         ++g_spy.extras_3d;
+    ctx->mask = scene->hud_mask_argb;
     ctx->depth_w = scene->width;
     ctx->depth_h = scene->height;
     for (int y = 0; y < scene->height; ++y) {
@@ -137,6 +140,7 @@ bool rrmx_api_on_frame_argb(RrmxContext* ctx, uint32_t* pixels, size_t stride, i
     frame.described = ctx->scenes == 1 && ctx->depth_w == width && ctx->depth_h == height &&
                       ctx->depth.size() == std::size_t(width) * std::size_t(height);
     frame.depth = ctx->depth;
+    frame.mask = ctx->mask;
     ctx->scenes = 0;
     frame.pixels.assign(pixels, pixels + std::size_t(width) * std::size_t(height));
     g_spy.frames.push_back(std::move(frame));
@@ -417,7 +421,8 @@ void test_device_loss() {
 }
 
 // Each eye gets the depth of its own picture; no depth is a flat zero, never
-// the depth of an earlier picture.
+// the depth of an earlier picture. Its unlit pixels go along as the protected
+// mask, also without a depth.
 void test_depth() {
     vb_remix::shutdown();
     CHECK(activate());
@@ -428,8 +433,11 @@ void test_depth() {
         far[i] = float(i % 89) / 89.0f;
     }
     const auto near_before = near, far_before = far;
-    const vb_remix::Picture deep[2]{{left.data(), kW, kH, near.data()}, {right.data(), kW, kH, far.data()}};
-    const vb_remix::Picture flat[2]{{left.data(), kW, kH}, {right.data(), kW, kH}};
+    const std::vector<std::uint32_t> dark_left(kCount, 0xffffffffu), dark_right(kCount);
+    const vb_remix::Picture deep[2]{{left.data(), kW, kH, near.data(), dark_left.data()},
+                                    {right.data(), kW, kH, far.data(), dark_right.data()}};
+    const vb_remix::Picture flat[2]{{left.data(), kW, kH, nullptr, dark_left.data()},
+                                    {right.data(), kW, kH}};
     int w = 0, h = 0;
     g_spy.frames.clear();
     CHECK(vb_remix::process_eyes(deep, 2, &w, &h) != nullptr);
@@ -442,6 +450,9 @@ void test_depth() {
     CHECK(g_spy.frames[2].depth == std::vector<float>(kCount, 0.0f));
     CHECK(g_spy.frames[3].depth == std::vector<float>(kCount, 0.0f));
     CHECK(g_spy.frames[4].depth == near);
+    CHECK(g_spy.frames[0].mask == dark_left.data() && g_spy.frames[1].mask == dark_right.data());
+    CHECK(g_spy.frames[2].mask == dark_left.data() && !g_spy.frames[3].mask);
+    CHECK(g_spy.frames[4].mask == dark_left.data());
     CHECK(near == near_before && far == far_before);
     CHECK(g_spy.lists == 0 && g_spy.extras_3d == 0);
 }

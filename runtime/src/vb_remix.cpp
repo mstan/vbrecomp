@@ -77,6 +77,7 @@ bool remix_eye(State& s, int eye, const Picture& source, const std::uint32_t** p
     scene.height = source.height;
     scene.depth_01 = source.depth ? source.depth : s.flat.data();
     scene.depth_stride_floats = std::size_t(source.width);
+    scene.hud_mask_argb = source.unlit;
     /* Every frame, so the core never keeps the depth of an older picture. */
     rrmx_api_submit_frame_3d(ctx, &scene);
     if (!rrmx_api_on_frame_argb(ctx, frame.data(), std::size_t(source.width), source.width,

@@ -124,6 +124,18 @@ struct Eyes {
     vb_remix::Picture picture[2]{{pixels.data(), kW, kH}, {pixels.data(), kW, kH}};
 };
 
+// Exactly the pixels at level 0 of the displayed framebuffer.
+void check_unlit(const Eyes& eyes, int count) {
+    for (int eye = 0; eye < count; ++eye) {
+        CHECK(eyes.picture[eye].unlit != nullptr);
+        if (!eyes.picture[eye].unlit) return;
+        std::size_t wrong = 0;
+        for (std::size_t i = 0; i < kCount; ++i)
+            wrong += (eyes.picture[eye].unlit[i] != 0) != (g_shown[g_slot][eye][i] == 0);
+        CHECK(wrong == 0);
+    }
+}
+
 int first_level(int slot, int eye, int y, int from, int to) {
     for (int x = from; x < to; ++x)
         if (g_shown[slot][eye][std::size_t(y) * kW + x]) return x;
@@ -145,6 +157,7 @@ void test_depth_is_the_distance_between_the_eyes() {
     // The frame on screen was drawn before anyone listened: flat.
     CHECK(!vb_remix::describe_depth(eyes.picture, 2));
     CHECK(!eyes.picture[0].depth && !eyes.picture[1].depth);
+    check_unlit(eyes, 2);  // the framebuffer is known all the same
     for (int step = 0; step < 3; ++step) {
         draw(make_scene(step), 0);
         CHECK(vb_remix::describe_depth(eyes.picture, 2));
@@ -164,9 +177,22 @@ void test_depth_is_the_distance_between_the_eyes() {
         CHECK(rows == 48);
         std::sort(distances.begin(), distances.end());
         CHECK(std::unique(distances.begin(), distances.end()) - distances.begin() >= 8);
-        // Nothing drawn there: the far plane.
-        for (std::size_t i = 0; i < kCount; ++i)
-            if (!g_shown[0][0][i]) CHECK(eyes.picture[0].depth[i] == 1.0f);
+        // Nothing drawn there: the far plane, except beside the art, which
+        // must not get a far edge from a filter.
+        for (int eye = 0; eye < 2; ++eye)
+            for (int y = 0; y < kH; ++y)
+                for (int x = 0; x < kW; ++x) {
+                    const std::size_t at = std::size_t(y) * kW + x;
+                    if (g_shown[0][eye][at]) continue;
+                    float expected = 1.0f;
+                    for (int ny = std::max(y - 1, 0); ny <= std::min(y + 1, kH - 1); ++ny)
+                        for (int nx = std::max(x - 1, 0); nx <= std::min(x + 1, kW - 1); ++nx)
+                            if (g_shown[0][eye][std::size_t(ny) * kW + nx])
+                                expected = std::min(expected,
+                                                    eyes.picture[eye].depth[std::size_t(ny) * kW + nx]);
+                    CHECK(eyes.picture[eye].depth[at] == expected);
+                }
+        check_unlit(eyes, 2);
     }
 }
 
@@ -194,11 +220,13 @@ void test_flat_when_not_certain() {
     g_shown[0][1][1234] ^= 1;
     CHECK(!vb_remix::describe_depth(eyes.picture, 2));
     CHECK(!eyes.picture[0].depth && !eyes.picture[1].depth);
+    check_unlit(eyes, 2);
     // One distance everywhere: a flat picture.
     Scene menu = make_scene(0);
     menu.world(30)[0] = 0x40;
     draw(menu, 0);
     CHECK(!vb_remix::describe_depth(eyes.picture, 2));
+    check_unlit(eyes, 2);
     // Nothing drawn at all.
     menu.world(31)[0] = 0x40;
     draw(menu, 0);
@@ -207,6 +235,7 @@ void test_flat_when_not_certain() {
     draw(make_scene(0), 0);
     eyes.picture[0].height = eyes.picture[1].height = 100;
     CHECK(!vb_remix::describe_depth(eyes.picture, 2));
+    CHECK(!eyes.picture[0].unlit && !eyes.picture[1].unlit);
     CHECK(!vb_remix::describe_depth(eyes.picture, 0));
     CHECK(!vb_remix::describe_depth(nullptr, 2));
 }
@@ -241,6 +270,11 @@ void test_wide_picture() {
     std::vector<int> found[2];
     for (int eye = 0; eye < 2; ++eye) {
         CHECK(vb_viewport_render(0, eye, kWide, argb.data(), levels.data(), worlds.data(), sources.data()));
+        CHECK(eyes[eye].unlit != nullptr);
+        if (!eyes[eye].unlit) return;
+        std::size_t wrong = 0;
+        for (std::size_t i = 0; i < levels.size(); ++i) wrong += (eyes[eye].unlit[i] != 0) != (levels[i] == 0);
+        CHECK(wrong == 0);
         for (int y = 0; y < kH; ++y) {
             const auto row = levels.begin() + y * kWide;
             const auto at = std::find_if(row, row + kWide, [](std::uint8_t v) { return v != 0; });

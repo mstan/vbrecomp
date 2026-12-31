@@ -15,8 +15,9 @@
  * eye on its own and only then joins them (stacked, side by side or red/cyan),
  * so each eye is remixed on its own: one remix context per eye, both created
  * from the same package. Each context receives the finished picture of its
- * eye and the stereo depth of every pixel in it (vb_remix_depth.cpp). No
- * sprite, layer or HUD list is submitted; see docs/VISUAL_REMIX.md.
+ * eye, the stereo depth of every pixel in it and the mask of its unlit pixels
+ * (vb_remix_depth.cpp). No sprite or layer list is submitted; see
+ * docs/VISUAL_REMIX.md.
  *
  * Every function here runs on the runtime's main thread, the one that
  * activates mods and presents. */
@@ -38,17 +39,21 @@ int activate_package(const char* game_id, const char* display_name,
 bool active() noexcept;
 
 /* One eye's finished picture: ARGB8888, row stride = width. `depth` has the
- * same size, 0 near to 1 far; null means a flat picture, depth 0 everywhere. */
+ * same size, 0 near to 1 far; null means a flat picture, depth 0 everywhere.
+ * `unlit` has the same size too: nonzero where the display is dark, so the
+ * core leaves the pixel alone; null means every pixel may be lit. */
 struct Picture {
     const std::uint32_t* pixels = nullptr;
     int width = 0;
     int height = 0;
     const float* depth = nullptr;
+    const std::uint32_t* unlit = nullptr;
 };
 
-/* Fill in the depth of `count` eye pictures that show the displayed frame of
- * the VIP as it is. Both eyes get one or neither does; false = neither, the
- * pictures are flat. Reads the frozen draw inputs only. The arrays stay valid
+/* Fill in the depth and the unlit pixels of `count` eye pictures that show the
+ * displayed frame of the VIP as it is. Both eyes get a depth or neither does;
+ * false = neither, the pictures are flat. The unlit pixels are known for a flat
+ * picture too. Reads the framebuffer and the frozen draw inputs only. The arrays stay valid
  * until the next call. The first call starts capturing those inputs. */
 bool describe_depth(Picture* eyes, int count);
 

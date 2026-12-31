@@ -573,7 +573,7 @@ static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_
         vb_remix::Picture eyes[vb_remix::kEyes];
         const int eye_count = both_eyes ? 2 : 1;
         for (int eye = 0; eye < eye_count; ++eye)
-            eyes[eye] = {tex_pixels + size_t(eye) * tex_w * tex_h, tex_w, tex_h, nullptr};
+            eyes[eye] = {tex_pixels + size_t(eye) * tex_w * tex_h, tex_w, tex_h};
         /* Video of the game's own and override artwork are not VIP drawing. */
         if (!picture.game_video && !vb_overrides_active()) (void)vb_remix::describe_depth(eyes, eye_count);
         int remix_w = 0, remix_h = 0;
