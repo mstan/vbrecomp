@@ -16,7 +16,9 @@ using namespace remix_test;
 // ---- recording core -------------------------------------------------------
 struct RrmxContext {
     int id = 0;
-    bool sprites_submitted = false, layers_submitted = false;
+    int scenes = 0;            // 3D frames since the last picture
+    int depth_w = 0, depth_h = 0;
+    std::vector<float> depth;
     std::vector<std::uint32_t> output;
     int out_w = 0, out_h = 0;
 };
@@ -27,7 +29,8 @@ struct Frame {
     int context = 0;
     int width = 0, height = 0;
     std::size_t stride = 0;
-    bool lists_cleared = false;  // both lists were (NULL, 0) since the last frame
+    bool described = false;  // exactly one depth of this size since the last frame
+    std::vector<float> depth;
     std::vector<std::uint32_t> pixels;
 };
 
@@ -40,7 +43,7 @@ struct Spy {
     int scale = 1;                 // 1 = change the base frame in place
     int odd_scale_context = 0;     // context id that returns one more scale step
     bool translucent_output = false;
-    int nonempty_lists = 0, frames_3d = 0;
+    int lists = 0, extras_3d = 0;
     std::vector<RrmxCreateDesc> descs;
     std::vector<std::string> roots;
     std::vector<Frame> frames;
@@ -102,17 +105,27 @@ void rrmx_api_destroy(RrmxContext* ctx) {
 }
 void rrmx_api_submit_layers_2d(RrmxContext* ctx, const RrmxLayer2D* layers, size_t count) {
     if (is_dead(ctx)) { ++g_spy.calls_after_destroy; return; }
-    if (layers || count) ++g_spy.nonempty_lists;
-    ctx->layers_submitted = true;
+    if (layers || count) ++g_spy.lists;
 }
 void rrmx_api_submit_sprites_2d(RrmxContext* ctx, const RrmxSprite2D* sprites, size_t count) {
     if (is_dead(ctx)) { ++g_spy.calls_after_destroy; return; }
-    if (sprites || count) ++g_spy.nonempty_lists;
-    ctx->sprites_submitted = true;
+    if (sprites || count) ++g_spy.lists;
 }
-void rrmx_api_submit_frame_3d(RrmxContext* ctx, const RrmxFrame3D*) {
+void rrmx_api_submit_frame_3d(RrmxContext* ctx, const RrmxFrame3D* scene) {
     if (is_dead(ctx)) { ++g_spy.calls_after_destroy; return; }
-    ++g_spy.frames_3d;
+    ++ctx->scenes;
+    ctx->depth.clear();
+    if (!scene || !scene->depth_01) return;
+    // Nothing the Virtual Boy has no fact for.
+    if (scene->hud_mask_argb || scene->draws || scene->draw_count || scene->view_matrix_4x4 ||
+        scene->proj_matrix_4x4)
+        ++g_spy.extras_3d;
+    ctx->depth_w = scene->width;
+    ctx->depth_h = scene->height;
+    for (int y = 0; y < scene->height; ++y) {
+        const float* row = scene->depth_01 + std::size_t(y) * scene->depth_stride_floats;
+        ctx->depth.insert(ctx->depth.end(), row, row + scene->width);
+    }
 }
 bool rrmx_api_on_frame_argb(RrmxContext* ctx, uint32_t* pixels, size_t stride, int width, int height) {
     if (is_dead(ctx)) { ++g_spy.calls_after_destroy; return false; }
@@ -121,8 +134,10 @@ bool rrmx_api_on_frame_argb(RrmxContext* ctx, uint32_t* pixels, size_t stride, i
     frame.width = width;
     frame.height = height;
     frame.stride = stride;
-    frame.lists_cleared = ctx->sprites_submitted && ctx->layers_submitted;
-    ctx->sprites_submitted = ctx->layers_submitted = false;
+    frame.described = ctx->scenes == 1 && ctx->depth_w == width && ctx->depth_h == height &&
+                      ctx->depth.size() == std::size_t(width) * std::size_t(height);
+    frame.depth = ctx->depth;
+    ctx->scenes = 0;
     frame.pixels.assign(pixels, pixels + std::size_t(width) * std::size_t(height));
     g_spy.frames.push_back(std::move(frame));
     if (g_spy.lose_device_context == ctx->id) {
@@ -203,7 +218,7 @@ void test_two_eyes() {
     for (std::size_t i = 0; i < g_spy.descs.size(); ++i) {
         const RrmxCreateDesc& desc = g_spy.descs[i];
         CHECK(desc.api_version == RECOMP_REMIX_API_VERSION);
-        CHECK(desc.mode == RECOMP_REMIX_MODE_2D);
+        CHECK(desc.mode == RECOMP_REMIX_MODE_3D);
         CHECK(desc.preferred_backend == RRMX_BACKEND_AUTO);
         CHECK(desc.engine && std::string(desc.engine) == "vbrecomp");
         CHECK(desc.platform && std::string(desc.platform) == "vb");
@@ -229,7 +244,7 @@ void test_two_eyes() {
             const Frame& frame = g_spy.frames[eye];
             const auto& source = eye ? right : left;
             CHECK(frame.width == kW && frame.height == kH && frame.stride == std::size_t(kW));
-            CHECK(frame.lists_cleared);
+            CHECK(frame.described);
             bool same = frame.pixels.size() == source.size();
             for (std::size_t i = 0; same && i < source.size(); ++i)
                 same = frame.pixels[i] == (0xff000000u | source[i]);
@@ -242,13 +257,13 @@ void test_two_eyes() {
         inverted = out[i] == (0xff000000u | (~left[i] & 0x00ffffffu)) &&
                    out[kCount + i] == (0xff000000u | (~right[i] & 0x00ffffffu));
     CHECK(inverted);
-    CHECK(g_spy.nonempty_lists == 0 && g_spy.frames_3d == 0);
+    CHECK(g_spy.lists == 0 && g_spy.extras_3d == 0);
 
     // A single-eye present reaches the left context only.
     g_spy.frames.clear();
     out = vb_remix::process_eyes(eyes, 1, &w, &h);
     CHECK(out && w == kW && h == kH);
-    CHECK(g_spy.frames.size() == 1 && g_spy.frames[0].context == 1 && g_spy.frames[0].lists_cleared);
+    CHECK(g_spy.frames.size() == 1 && g_spy.frames[0].context == 1 && g_spy.frames[0].described);
     CHECK(out && out[0] == (0xff000000u | (~left[0] & 0x00ffffffu)));
 
     // Bad arguments are refused before the core sees them.
@@ -286,7 +301,7 @@ void test_other_sizes_and_scaling() {
     CHECK(g_spy.frames.size() == 2);
     for (const Frame& frame : g_spy.frames)
         CHECK(frame.width == wide && frame.height == kH && frame.stride == std::size_t(wide) &&
-              frame.lists_cleared);
+              frame.described);
     // Same colours as the core produced, and opaque even though the core's
     // were not. The right picture starts where the left one ends.
     const std::size_t count = std::size_t(w) * std::size_t(h);
@@ -307,8 +322,8 @@ void test_other_sizes_and_scaling() {
     CHECK(out && w == kW && h == kH);
     CHECK(out && (out[0] >> 24) == 0xffu && (out[kCount] >> 24) == 0xffu);
     g_spy.translucent_output = false;
-    CHECK(g_spy.frames.size() == 4 && g_spy.frames[3].lists_cleared);
-    CHECK(g_spy.nonempty_lists == 0 && g_spy.frames_3d == 0);
+    CHECK(g_spy.frames.size() == 4 && g_spy.frames[3].described);
+    CHECK(g_spy.lists == 0 && g_spy.extras_3d == 0);
     CHECK(stderr_text().empty());
 }
 
@@ -401,6 +416,36 @@ void test_device_loss() {
     CHECK(g_spy.calls_after_destroy == 0);
 }
 
+// Each eye gets the depth of its own picture; no depth is a flat zero, never
+// the depth of an earlier picture.
+void test_depth() {
+    vb_remix::shutdown();
+    CHECK(activate());
+    const auto left = test_picture(kW, kH, 131), right = test_picture(kW, kH, 132);
+    std::vector<float> near(kCount), far(kCount);
+    for (std::size_t i = 0; i < kCount; ++i) {
+        near[i] = float(i % 97) / 97.0f;
+        far[i] = float(i % 89) / 89.0f;
+    }
+    const auto near_before = near, far_before = far;
+    const vb_remix::Picture deep[2]{{left.data(), kW, kH, near.data()}, {right.data(), kW, kH, far.data()}};
+    const vb_remix::Picture flat[2]{{left.data(), kW, kH}, {right.data(), kW, kH}};
+    int w = 0, h = 0;
+    g_spy.frames.clear();
+    CHECK(vb_remix::process_eyes(deep, 2, &w, &h) != nullptr);
+    CHECK(vb_remix::process_eyes(flat, 2, &w, &h) != nullptr);
+    CHECK(vb_remix::process_eyes(deep, 1, &w, &h) != nullptr);
+    CHECK(g_spy.frames.size() == 5);
+    if (g_spy.frames.size() != 5) return;
+    for (const Frame& frame : g_spy.frames) CHECK(frame.described);
+    CHECK(g_spy.frames[0].depth == near && g_spy.frames[1].depth == far);
+    CHECK(g_spy.frames[2].depth == std::vector<float>(kCount, 0.0f));
+    CHECK(g_spy.frames[3].depth == std::vector<float>(kCount, 0.0f));
+    CHECK(g_spy.frames[4].depth == near);
+    CHECK(near == near_before && far == far_before);
+    CHECK(g_spy.lists == 0 && g_spy.extras_3d == 0);
+}
+
 // The second context cannot be made: the first one must not stay behind.
 void test_half_failure() {
     const std::size_t lines = line_count(stderr_text());
@@ -456,6 +501,7 @@ int main() {
     test_eyes_stay_a_pair();
     test_reactivation_and_version();
     test_device_loss();
+    test_depth();
     test_half_failure();
     test_shutdown();
     return finish("vb-visual-remix-capture-test");

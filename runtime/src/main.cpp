@@ -573,7 +573,9 @@ static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_
         vb_remix::Picture eyes[vb_remix::kEyes];
         const int eye_count = both_eyes ? 2 : 1;
         for (int eye = 0; eye < eye_count; ++eye)
-            eyes[eye] = {tex_pixels + size_t(eye) * tex_w * tex_h, tex_w, tex_h};
+            eyes[eye] = {tex_pixels + size_t(eye) * tex_w * tex_h, tex_w, tex_h, nullptr};
+        /* Video of the game's own and override artwork are not VIP drawing. */
+        if (!picture.game_video && !vb_overrides_active()) (void)vb_remix::describe_depth(eyes, eye_count);
         int remix_w = 0, remix_h = 0;
         if (uint32_t* remixed = vb_remix::process_eyes(eyes, eye_count, &remix_w, &remix_h)) {
             /* Same layout as the stock buffer: left picture, then right. */
@@ -587,6 +589,8 @@ static void vb_compose_host_picture(const VbHostPicture& picture, uint32_t* tex_
                 output_pixels = remix_side_by_side.data();
             }
         }
+        /* The core may have lost its GPU just now. */
+        if (!vb_remix::active()) vb_remix::stop_depth();
     }
 #endif
 
@@ -1762,6 +1766,7 @@ int main(int argc, char** argv) {
 #if VB_VISUAL_REMIX
     /* The remix goes away while the window and its renderer still exist. */
     vb_remix::shutdown();
+    vb_remix::stop_depth();
 #endif
     rp_sdl2_destroy(presenter);        /* before its renderer */
     rp_sdl2_destroy(state_presenter);

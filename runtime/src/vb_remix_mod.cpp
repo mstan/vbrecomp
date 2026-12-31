@@ -21,7 +21,10 @@ namespace {
 
 /* Runs at the start of every activation round and when mods are deactivated,
  * so a package that is no longer selected leaves nothing behind. */
-void mod_reset() { vb_remix::shutdown(); }
+void mod_reset() {
+    vb_remix::shutdown();
+    vb_remix::stop_depth();
+}
 
 /* Invoked by the mod runtime only when an enabled feature of the committed
  * plan names vb_remix::kPluginId. */

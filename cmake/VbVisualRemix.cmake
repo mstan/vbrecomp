@@ -78,7 +78,8 @@ set(_remix_include "${_remix_root}/runtime/include")
 set(_remix_tests "${_remix_root}/runtime/tests/visual_remix")
 if(TARGET vb-runtime)
     target_sources(vb-runtime PRIVATE
-        "${_remix_src}/vb_remix.cpp" "${_remix_src}/vb_remix_mod.cpp")
+        "${_remix_src}/vb_remix.cpp" "${_remix_src}/vb_remix_depth.cpp"
+        "${_remix_src}/vb_remix_mod.cpp")
     target_compile_definitions(vb-runtime PRIVATE VB_VISUAL_REMIX=1)
     target_link_libraries(vb-runtime PRIVATE vb_remix_impl)
 endif()
@@ -105,6 +106,12 @@ endfunction()
 # The capture test brings its own recording core.
 _vb_remix_test(vb-visual-remix-capture-test remix_capture_test.cpp recomp-remix-api::headers)
 add_test(NAME vb-visual-remix-capture COMMAND vb-visual-remix-capture-test)
+
+# The depth against the real viewport replay, with a stand-in for the VIP.
+add_executable(vb-visual-remix-depth-test "${_remix_tests}/remix_depth_test.cpp"
+    "${_remix_src}/vb_remix_depth.cpp" "${_remix_src}/viewport.c")
+target_include_directories(vb-visual-remix-depth-test PRIVATE "${_remix_include}")
+add_test(NAME vb-visual-remix-depth COMMAND vb-visual-remix-depth-test)
 
 _vb_remix_test(vb-visual-remix-stub-test remix_adapter_test.cpp recomp-remix-api::stub)
 target_compile_definitions(vb-visual-remix-stub-test PRIVATE RRMX_TEST_CORE=0)

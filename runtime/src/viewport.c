@@ -74,8 +74,10 @@ static void ensure_blocks(void) {
     for(unsigned slot=0;slot<2;++slot)for(unsigned row=0;row<28;++row)
         blocks[slot][row]=&storage[slot*28+row];
 }
-static int tracking, raster_tracking, adaptive, window_width = 1280, window_height = 720;
+static int tracking, raster_tracking, parallax_tracking, adaptive, window_width = 1280, window_height = 720;
 static int row_local;
+static int16_t* parallax_plane; /* Set only inside vb_viewport_render_parallax. */
+static int capturing(void) { return tracking || raster_tracking || parallax_tracking; }
 static unsigned aspect_n = 16, aspect_d = 9;
 static char identifier[96];
 static VbViewportClassify classify_scene;
@@ -84,7 +86,7 @@ static void* policy_context;
 static unsigned extra_size;
 static VbViewportCaptureExtra capture_extra;
 int vb_viewport_draw_inputs(int slot,int row,VbVipDrawInputs* out) {
-    if(!(tracking || raster_tracking))return 0;
+    if(!capturing())return 0;
     return vb_viewport_pending_inputs(slot,row,out);
 }
 int vb_viewport_pending_inputs(int slot,int row,VbVipDrawInputs* out) {
@@ -168,10 +170,19 @@ void vb_viewport_raster_enable(int active) {
     if(active)ensure_blocks();
     raster_tracking=active;
 #if VB_VERSIONED_CAPTURE
-    vb_vip_set_capture_revision_tracking(tracking || raster_tracking);
+    vb_vip_set_capture_revision_tracking(capturing());
 #endif
     /* Enabling the GPU after a restore keeps its owned pending draw banks. */
-    if(!active && !tracking)vb_viewport_clear_frames();
+    if(!active && !capturing())vb_viewport_clear_frames();
+}
+void vb_viewport_parallax_track(int active) {
+    active=active!=0;if(active==parallax_tracking)return;
+    if(active)ensure_blocks();
+    parallax_tracking=active;
+#if VB_VERSIONED_CAPTURE
+    vb_vip_set_capture_revision_tracking(capturing());
+#endif
+    if(!active && !capturing())vb_viewport_clear_frames();
 }
 void vb_viewport_raster_track(void) {vb_viewport_raster_enable(1);}
 void vb_viewport_raster_loaded(void) {
@@ -240,7 +251,7 @@ void vb_viewport_capture(int slot, int row, const uint16_t* dram,
                          const uint16_t* chars, const uint16_t spt[4],
                          const uint8_t gplt[4][4], const uint8_t jplt[4][4],
                          unsigned backdrop, const uint16_t suppress[1024]) {
-    if (!(tracking || raster_tracking) || slot < 0 || slot > 1 || row < 0 || row >= 28) return;
+    if (!capturing() || slot < 0 || slot > 1 || row < 0 || row >= 28) return;
     ViewBlock* b=blocks[slot][row];
 #if VB_DEFER_NATIVE_DRAW
     if(vb_vip_native_rows[slot]&(1u<<row)) {
@@ -291,6 +302,8 @@ typedef struct ViewTarget {
     uint8_t* levels;
     uint16_t* worlds;
     VbSourceTexel* sources;
+    int16_t* parallax; /* Null unless this render also records parallax. */
+    int16_t shift;     /* Parallax of the world row or object being drawn. */
     uint32_t hashes[2048];
     uint8_t hashed[2048];
 } ViewTarget;
@@ -317,6 +330,7 @@ static void pixel(ViewTarget* target, int x, unsigned tile, unsigned u, unsigned
         (uint16_t)source_y, (uint16_t)tile, (uint8_t)u, (uint8_t)v,
         (uint8_t)target->map, (uint8_t)target->kind, (uint8_t)raw,
         (uint8_t)(target->world + 1)};
+    if (target->parallax) target->parallax[index] = target->shift;
 }
 
 #if VB_VIEWPORT_TILE_JOBS
@@ -349,6 +363,7 @@ static void tile_row(ViewTarget* t, int x, unsigned cell, unsigned xx,
         t->sources[at] = (VbSourceTexel){t->hashes[tile], (uint16_t)(xx + i),
             (uint16_t)yy, (uint16_t)tile, (uint8_t)u, (uint8_t)v,
             (uint8_t)t->map, (uint8_t)t->kind, (uint8_t)raw, (uint8_t)(t->world + 1)};
+        if (t->parallax) t->parallax[at] = t->shift;
     }
 }
 #endif
@@ -379,6 +394,8 @@ static void background(ViewTarget* t, const uint16_t* w, int limited) {
         int my = (int16_t)dram[(param + 2) & 65535];
         int dx = (int16_t)dram[(param + 3) & 65535], dy = (int16_t)dram[(param + 4) & 65535];
         int shift = mp >= 0 && eye ? mp : mp < 0 && !eye ? -mp : 0;
+        /* Moving the sample point right moves the artwork left. */
+        t->shift = (int16_t)(2 * sx(w[2], 9) - mp);
         uint32_t xx = (uint32_t)(mx * 64 + dx * (x0 - gx + shift));
         uint32_t yy = (uint32_t)(my * 64 + dy * (x0 - gx + shift));
         unsigned xmask = over ? 0x3ffffff : (xs << 9) - 1;
@@ -403,6 +420,11 @@ static void background(ViewTarget* t, const uint16_t* w, int limited) {
     } else {
         int source_x = (int16_t)(w[4] + (eye ? sx(w[5], 9) : -sx(w[5], 9)));
         unsigned source_y = (uint16_t)(w[6] + ry);
+        t->shift = (int16_t)(2 * (sx(w[2], 9) - sx(w[5], 9)));
+        if (t->kind == 1 && t->parallax) {
+            const unsigned bias = (w[9] & 0xfff0u) + ry * 2u;
+            t->shift = (int16_t)(t->shift - ((int16_t)dram[(bias | 1) & 65535] - (int16_t)dram[bias & 65535]));
+        }
         if (t->kind == 1)
             source_x = (int16_t)(source_x + (int16_t)dram[((w[9] & 0xfff0u) + ((ry * 2u) | eye)) & 65535]);
         unsigned yy = source_y & (over ? 8191 : ys - 1);
@@ -460,6 +482,7 @@ static void objects(ViewTarget* t, int group, int limited) {
             parallax=sx(parallax,14);
             x=sx(o[0],16)+(t->eye ? parallax : -parallax);
         }
+        t->shift = (int16_t)sx(2u * (unsigned)parallax, 10);
         int shift = t->layout->object_shift[at];
         int min_x = limited ? 0 : -t->margin;
         int max_x = limited ? 383 : t->width - t->margin - 1;
@@ -471,6 +494,24 @@ static void objects(ViewTarget* t, int group, int limited) {
     } while ((at = (at - 1) & 1023) != end);
 }
 
+/* A title places an added sprite per eye, so its parallax is the distance to
+ * the same sprite in the other eye's list. No partner: not known. */
+static int16_t extra_sprite_parallax(const VbViewportLayout* layout, unsigned at) {
+    const VbViewportSprite* sprite = &layout->sprites[at];
+    unsigned nearest = VB_VIEWPORT_MAX_SPRITES;
+    int16_t shift = VB_VIEWPORT_PARALLAX_UNKNOWN;
+    for (unsigned i = 0; i < layout->sprite_count && i < VB_VIEWPORT_MAX_SPRITES; ++i) {
+        const VbViewportSprite* other = &layout->sprites[i];
+        const unsigned distance = i < at ? at - i : i - at;
+        if (other->eye == sprite->eye || other->world != sprite->world || other->y != sprite->y
+            || other->cells != sprite->cells || other->width != sprite->width
+            || other->height != sprite->height || distance >= nearest) continue;
+        nearest = distance;
+        shift = (int16_t)(sprite->eye ? sprite->x - other->x : other->x - sprite->x);
+    }
+    return shift;
+}
+
 static void extra_sprites(ViewTarget* t) {
     for (unsigned i = 0; i < t->layout->sprite_count && i < VB_VIEWPORT_MAX_SPRITES; ++i) {
         const VbViewportSprite* sprite = &t->layout->sprites[i];
@@ -478,6 +519,7 @@ static void extra_sprites(ViewTarget* t) {
             || !sprite->width || !sprite->height || sprite->width > 64 || sprite->height > 64) continue;
         int y = t->y - sprite->y;
         if (y < 0 || y >= (int)sprite->height * 8) continue;
+        if (t->parallax) t->shift = extra_sprite_parallax(t->layout, i);
         for (unsigned col = 0; col < sprite->width; ++col) {
             unsigned cell = sprite->cells[(y / 8) * sprite->width + col], tile = cell & 2047;
             if (tile >= sprite->char_count) continue;
@@ -494,6 +536,7 @@ static void extra_sprites(ViewTarget* t) {
                 t->levels[at] = t->block->jplt[cell >> 14][raw];
                 t->worlds[at] = t->world + 1;
                 t->sources[at] = (VbSourceTexel){hash, u, v, tile, u, v, 255, 3, raw, t->world + 1};
+                if (t->parallax) t->parallax[at] = t->shift;
             }
         }
     }
@@ -514,6 +557,14 @@ static void extra_sprites(ViewTarget* t) {
 int vb_viewport_render(int slot,int eye,int width,uint32_t* argb,uint8_t* levels,
                        uint16_t* worlds,VbSourceTexel* sources) {
     return render_view(slot,eye,width,argb,levels,worlds,sources,0,0);
+}
+int vb_viewport_render_parallax(int slot,int eye,int width,uint32_t* argb,uint8_t* levels,
+                                uint16_t* worlds,VbSourceTexel* sources,int16_t* parallax) {
+    if(!parallax)return 0;
+    parallax_plane=parallax;
+    const int rendered=render_view(slot,eye,width,argb,levels,worlds,sources,0,0);
+    parallax_plane=0;
+    return rendered;
 }
 int vb_viewport_render_local_pixels(int slot,int eye,int width,uint32_t* argb,uint8_t* levels,
                                     uint16_t* worlds,VbSourceTexel* sources,VbRenderCallback shade,void* context) {

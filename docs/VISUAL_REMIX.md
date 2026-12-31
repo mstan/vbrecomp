@@ -90,9 +90,10 @@ anaglyph. The adapter works on the eye pictures, before they are joined:
 - One remix context per eye, left and right. Both are created from the same
   package and the same `remix.json`. If either cannot be created, neither is.
   In single-eye mode only the left context receives pictures.
-- Mode `RECOMP_REMIX_MODE_2D` for both.
-- **Frame only.** Each context gets the finished picture of its eye and an
-  empty sprite list and layer list every frame. See "Limits and safety" for why.
+- Mode `RECOMP_REMIX_MODE_3D` for both.
+- **Picture and depth.** Each context gets the finished picture of its eye and,
+  with it, the stereo depth of every pixel of that same picture. See "Stereo
+  depth" below. No sprite, layer, draw or HUD list; "Limits and safety" says why.
 - The two eyes stay a pair. If the core returns nothing for one eye, or the
   two come back with different sizes, that present shows both eyes unremixed.
 - The remixed eyes are then joined exactly like ordinary ones (the anaglyph mix
@@ -102,10 +103,54 @@ anaglyph. The adapter works on the eye pictures, before they are joined:
 - With no remix package enabled: nothing is created, logged or observed. The
   present-time hook is one check.
 
-`vip.c`, `vip_raster.c`, `vip_gpu_raster.cpp`, `renderer.c` and `viewport.c`
-are not changed, and the adapter does not read them or guest memory: it sees
-only the pixels the host was about to join and upload. Activation is the
+`vip.c`, `vip_raster.c`, `vip_gpu_raster.cpp` and `renderer.c` are not changed.
+`viewport.c` can also record parallax while it replays a frame, see below. The
+adapter reads the captured inputs of finished drawing and the displayed
+framebuffer, never the guest memory a game is working on. Activation is the
 ordinary trusted-plugin route of the mod runtime, which is not changed either.
+
+## Stereo depth
+
+The Virtual Boy has no depth buffer, but its two pictures are drawn from facts
+about depth: every world, background row and object says how far apart the two
+eyes see it. `vb_remix_depth.cpp` turns that into the depth of each pixel.
+
+- While a remix is active, `viewport.c` keeps the inputs of each drawn block of
+  eight rows, as it already does for Widescreen and the GPU raster. At a present
+  the displayed frame is replayed from them, once per eye shown, in the drawing
+  order and with the transparency of the hardware. The replay records which
+  world won each pixel and its parallax: right eye position minus left eye
+  position, in native pixels.
+
+  | Drawn by | Parallax |
+  | --- | --- |
+  | Normal world | `2 * (GP - MP)` |
+  | H-bias world | the same, minus the difference of the row's two bias values |
+  | Affine world | `2 * GP - MP` of the row |
+  | Object | `2 * JP` |
+  | Sprite added by a Widescreen mod | distance to the same sprite of the other eye |
+
+- **Checked, not assumed.** The replay counts only if its picture equals the
+  displayed framebuffer pixel for pixel, in every eye shown. The wide picture of
+  a Widescreen mod is that replay itself.
+- Parallax maps to depth by a fixed rule, so a surface keeps its depth from
+  frame to frame and has the same one in both eyes. Zero, the plane of the
+  screen, is depth 0.125. What stands out of the screen goes down to 0 at -32
+  pixels, what lies behind it goes up to 1 at +32. The rule is a choice: the
+  hardware gives distances between the eyes, not meters.
+- Pixels no world drew (the backdrop) have depth 1.
+- Black pixels that a world did draw are part of that world. They cover what is
+  behind them, exactly as they do on the hardware.
+- **Flat pictures.** Depth is 0 everywhere, in both eyes, when all drawn pixels
+  have the same parallax (menus and notices), when nothing is drawn, when the
+  game changed the framebuffer itself, while video or override artwork is
+  shown, and until the first complete frame after the remix was switched on.
+- Colors play no part in any of this. A color mod changes the picture only.
+
+Why depth and not layers: the layer list of the interface holds 5 layers, a
+frame can use 32 worlds, and one H-bias world, affine world or object group can
+span many depths. Layers would have to merge worlds and would lose the parallax
+inside them. Depth describes every pixel of the finished picture as it is.
 
 ## Limits and safety
 
@@ -113,13 +158,20 @@ ordinary trusted-plugin route of the mod runtime, which is not changed either.
   device, or is saved in a state. TCP `screenshot` without `host` and
   `source_dump` see the unmodified picture. A `host: 1` screenshot and the
   frame capture mode record what the window shows, remix included.
-- **No sprite or layer list.** A Virtual Boy picture is built from up to 32
-  worlds and 1024 objects, and the drawn frame sits in a double buffer while
-  the game already rewrites object and character memory for the next one. The
-  interface offers 5 layers and 128 sprites. The only correct description of
-  the displayed frame is the per-pixel source record of `renderer.h`, which a
-  title has to switch on at startup and which does not have the shape of a
-  sprite list. So the adapter submits the frame alone.
+- **No HUD mask.** Nothing in the hardware state says that a world is a status
+  bar, and the adapter does not guess from position or colors. A status bar is
+  usually drawn at or in front of the screen plane, so it gets a near depth.
+- **No sprite or layer list**, see "Stereo depth".
+- Fog and other distance effects of a package also fill the backdrop, which is
+  black on the Virtual Boy and often most of the picture. Seams can show that
+  the game hides in black: the edge of a black area a world draws, or a strip
+  no world covers. A package for the Virtual Boy should use weak fog.
+- Games that draw into the framebuffer themselves have flat pictures.
+- Tried in one game, Virtual Boy Wario Land: title, opening scenes and the first
+  stage, with one eye, with both eyes, and with its Widescreen and color mods.
+  Other games are not tested.
+- The depth costs one extra replay per eye and present on the CPU, on top of
+  the core. Without an active remix nothing is replayed or captured for it.
 - **CPU picture only.** While a remix package is enabled the host uses the CPU
   picture instead of the high resolution GPU raster, the same way it does for a
   color renderer or the anaglyph mode. The eye pictures a core receives are at
@@ -153,10 +205,16 @@ ordinary trusted-plugin route of the mod runtime, which is not changed either.
 runs under `ctest`:
 
 - `vb-visual-remix-capture`: a recording core. One context per eye, what each
-  receives, empty lists every frame, single-eye presents, other picture sizes,
+  receives, one depth per picture, a flat one when there is none, single-eye presents, other picture sizes,
   a core that returns a larger or translucent picture, mismatched eyes, a
   declined frame, device loss on either eye, a half-failed activation, and
   shutdown. It links the adapter with nothing else of the runtime.
+- `vb-visual-remix-depth`: the depth from the real replay in `viewport.c`. Each
+  kind of world draws a marker, and its depth has to match the distance between
+  the marker in the left and the right picture. Also the displayed buffer and
+  not the hidden one, a framebuffer changed by the game, flat pictures, and a
+  wide picture with moved and added sprites. `vb-viewport-jobs` checks that
+  recording parallax changes no other output.
 - `vb-visual-remix-stub`: the default link. Notice path and untouched version
   text.
 - `vb-visual-remix-sample`: the public sample core, malformed, missing and

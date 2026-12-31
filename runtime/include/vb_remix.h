@@ -15,8 +15,8 @@
  * eye on its own and only then joins them (stacked, side by side or red/cyan),
  * so each eye is remixed on its own: one remix context per eye, both created
  * from the same package. Each context receives the finished picture of its
- * eye as a plain frame. No sprite or layer list is submitted; see
- * docs/VISUAL_REMIX.md.
+ * eye and the stereo depth of every pixel in it (vb_remix_depth.cpp). No
+ * sprite, layer or HUD list is submitted; see docs/VISUAL_REMIX.md.
  *
  * Every function here runs on the runtime's main thread, the one that
  * activates mods and presents. */
@@ -37,12 +37,31 @@ int activate_package(const char* game_id, const char* display_name,
 
 bool active() noexcept;
 
-/* One eye's finished picture: ARGB8888, row stride = width. */
+/* One eye's finished picture: ARGB8888, row stride = width. `depth` has the
+ * same size, 0 near to 1 far; null means a flat picture, depth 0 everywhere. */
 struct Picture {
     const std::uint32_t* pixels = nullptr;
     int width = 0;
     int height = 0;
+    const float* depth = nullptr;
 };
+
+/* Fill in the depth of `count` eye pictures that show the displayed frame of
+ * the VIP as it is. Both eyes get one or neither does; false = neither, the
+ * pictures are flat. Reads the frozen draw inputs only. The arrays stay valid
+ * until the next call. The first call starts capturing those inputs. */
+bool describe_depth(Picture* eyes, int count);
+
+/* Stop capturing and release the arrays. No-op when never started. */
+void stop_depth();
+
+/* Depth of a pixel the right eye sees `parallax` native pixels to the right of
+ * the left eye. Zero is the plane of the screen, where games put the action:
+ * it gets kScreenDepth. What stands out of the screen is nearer, what lies
+ * behind it takes the rest of the range. Both ends stop at kParallaxRange. */
+inline constexpr int kParallaxRange = 32;
+inline constexpr float kScreenDepth = 0.125f;
+float parallax_depth(int parallax);
 
 /* Remix the eye pictures of one present: `eyes` is 1 (left only) or 2. The
  * inputs are never modified.

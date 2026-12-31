@@ -5,9 +5,9 @@
  *   - Activated strictly by an enabled data-only mod package through the mod
  *     runtime (vb_remix_mod.cpp).
  *   - Presentation only, read-only inputs. Nothing here reads or writes guest
- *     memory, advances a device, or is serialized. The VIP rasterizers are not
- *     observed at all: the adapter sees only the finished eye pictures the
- *     host was about to join and upload.
+ *     memory, advances a device, or is serialized. This file sees only the
+ *     finished eye pictures the host was about to join and upload, and the
+ *     depth vb_remix_depth.cpp worked out for them.
  *   - With no remix package enabled: no probe, no log line, no allocation,
  *     and process_eyes() is never reached past one check.
  *
@@ -35,6 +35,7 @@ struct State {
     bool live = false; /* true while both eyes have a context */
     RrmxContext* ctx[kEyes]{};
     std::vector<std::uint32_t> frame[kEyes]; /* the copy a core may change in place */
+    std::vector<float> flat;                 /* zeros, for a picture without depth */
     std::vector<std::uint32_t> output;       /* left picture, then right picture */
 };
 
@@ -51,6 +52,7 @@ void release(State& s) {
         ctx = nullptr;
     }
     for (std::vector<std::uint32_t>& frame : s.frame) std::vector<std::uint32_t>().swap(frame);
+    std::vector<float>().swap(s.flat);
     std::vector<std::uint32_t>().swap(s.output);
 }
 
@@ -69,9 +71,14 @@ bool remix_eye(State& s, int eye, const Picture& source, const std::uint32_t** p
     std::vector<std::uint32_t>& frame = s.frame[eye];
     frame.resize(count);
     for (std::size_t i = 0; i < count; ++i) frame[i] = 0xff000000u | source.pixels[i];
-    /* Frame only. An empty list every frame, so the core never keeps a stale one. */
-    rrmx_api_submit_sprites_2d(ctx, nullptr, 0);
-    rrmx_api_submit_layers_2d(ctx, nullptr, 0);
+    if (!source.depth && s.flat.size() < count) s.flat.resize(count, 0.0f);
+    RrmxFrame3D scene{};
+    scene.width = source.width;
+    scene.height = source.height;
+    scene.depth_01 = source.depth ? source.depth : s.flat.data();
+    scene.depth_stride_floats = std::size_t(source.width);
+    /* Every frame, so the core never keeps the depth of an older picture. */
+    rrmx_api_submit_frame_3d(ctx, &scene);
     if (!rrmx_api_on_frame_argb(ctx, frame.data(), std::size_t(source.width), source.width,
                                 source.height)) {
         if (std::strcmp(rrmx_api_active_backend_name(ctx), "none") == 0) {
@@ -108,8 +115,8 @@ int activate_package(const char* game_id, const char* display_name,
     }
     RrmxCreateDesc desc{};
     desc.api_version = RECOMP_REMIX_API_VERSION;
-    /* Each eye is one flat picture built from worlds, backgrounds and objects. */
-    desc.mode = RECOMP_REMIX_MODE_2D;
+    /* Each eye is a picture with a stereo depth per pixel, see docs/VISUAL_REMIX.md. */
+    desc.mode = RECOMP_REMIX_MODE_3D;
     desc.preferred_backend = RRMX_BACKEND_AUTO;
     desc.engine = "vbrecomp";
     desc.platform = "vb";

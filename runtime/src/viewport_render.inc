@@ -47,6 +47,7 @@ static int VB_VIEWPORT_RENDER_NAME(int slot, int eye, int width, uint32_t* argb,
         target.margin = (width - 384) / 2 + layout.camera_shift_x; target.eye = eye != 0;
         origins[row] = target.margin;
         target.levels = levels; target.worlds = worlds; target.sources = sources;
+        target.parallax = parallax_plane;
 #if VB_VIEWPORT_RENDER_SAMPLED
         for(int y=row*8;y<row*8+8;++y)if(wanted[y])memset(levels+y*width,b->backdrop,width);
 #else
