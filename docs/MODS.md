@@ -241,3 +241,9 @@ RGB channel, preserving the faithful red renderer's intensity.
 This presentation mode uses the native raster with host window scaling;
 the separate HD GPU raster path is bypassed. Ordinary single-eye and stacked
 stereo output retain their previous paths when the feature is disabled.
+
+## Visual Remix
+
+A build made with `VBRECOMP_VISUAL_REMIX=ON` also provides the trusted plugin
+`vbrecomp.visual_remix` for data-only remix packages. It is off by default and
+changes the finished eye pictures only. See [VISUAL_REMIX.md](VISUAL_REMIX.md).

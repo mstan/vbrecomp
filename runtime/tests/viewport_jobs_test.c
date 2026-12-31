@@ -14,6 +14,7 @@ int ref_viewport_register(const char*,unsigned,unsigned,int,VbViewportClassify,V
 void ref_viewport_capture(int,int,const uint16_t*,const uint16_t*,const uint16_t*,
     const uint8_t (*)[4],const uint8_t (*)[4],unsigned,const uint16_t*);
 int ref_viewport_render(int,int,int,uint32_t*,uint8_t*,uint16_t*,VbSourceTexel*);
+int ref_viewport_render_parallax(int,int,int,uint32_t*,uint8_t*,uint16_t*,VbSourceTexel*,int16_t*);
 int vb_vip_display_fb(void) { return 0; }
 uint32_t vb_vip_frame_seq(void) {return 71;}
 void vb_vip_column_argb(int eye,uint32_t colors[96][4]) {
@@ -122,6 +123,18 @@ int main(void) {
             assert(ref_viewport_render(0,eye,width,b,bl,bw,bs));
             assert(!memcmp(a,b,n*4));assert(!memcmp(al,bl,n));
             assert(!memcmp(aw,bw,n*2));assert(!memcmp(as,bs,n*sizeof(*as)));
+            /* Recording parallax changes no other plane and covers every world. */
+            int16_t* parallax=malloc(n*sizeof(*parallax));assert(parallax);
+            for(size_t i=0;i<n;++i)parallax[i]=0x7bcd;
+            assert(vb_viewport_render_parallax(0,eye,width,b,bl,bw,bs,parallax));
+            assert(!memcmp(a,b,n*4));assert(!memcmp(al,bl,n));
+            assert(!memcmp(aw,bw,n*2));assert(!memcmp(as,bs,n*sizeof(*as)));
+            for(size_t i=0;i<n;++i)assert((parallax[i]!=0x7bcd)==(aw[i]!=0));
+            int16_t* scalar=malloc(n*sizeof(*scalar));assert(scalar);
+            for(size_t i=0;i<n;++i)scalar[i]=0x7bcd;
+            assert(ref_viewport_render_parallax(0,eye,width,b,bl,bw,bs,scalar));
+            assert(!memcmp(parallax,scalar,n*sizeof(*scalar)));
+            free(parallax);free(scalar);
             if(width==384) {
                 VbVipRasterBank banks[28];unsigned count=0;
                 for(int row=0;row<28;++row)assert(vb_viewport_raster_bank(0,row,banks+row));

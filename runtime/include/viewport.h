@@ -82,6 +82,19 @@ int vb_viewport_width(void); /* Native width for unclassified/title/menu scenes.
  * width=384 bypasses layout transforms and proves native snapshot fidelity. */
 int vb_viewport_render(int slot, int eye, int width, uint32_t* argb,
                        uint8_t* levels, uint16_t* worlds, VbSourceTexel* sources);
+/* The same replay, which also records how far apart the two eyes see each pixel:
+ * right eye position minus left eye position, in native pixels, from the
+ * captured world, H-bias, affine and object parallax. Larger is farther away.
+ * Backdrop pixels have worlds[] 0 and an untouched parallax element. Rows are
+ * captured for it while parallax tracking is on; it is off by default and
+ * changes no guest state, state layout or picture. Rows the VIP still owes the
+ * framebuffer borrow the captured inputs, so call vb_vip_shadow(), which
+ * draws them, before turning it off. */
+#define VB_VIEWPORT_PARALLAX_UNKNOWN INT16_MIN
+void vb_viewport_parallax_track(int active);
+int vb_viewport_render_parallax(int slot, int eye, int width, uint32_t* argb,
+                                uint8_t* levels, uint16_t* worlds,
+                                VbSourceTexel* sources, int16_t* parallax);
 /* Requires both documented local-pixel and row-local provider contracts. */
 int vb_viewport_render_local_pixels(int,int,int,uint32_t*,uint8_t*,uint16_t*,
                                    VbSourceTexel*,VbRenderCallback,void*);

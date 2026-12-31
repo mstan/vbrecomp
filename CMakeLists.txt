@@ -413,3 +413,6 @@ if(BUILD_TESTING)
         set_tests_properties(vb-host-controllers PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_JOYSTICK_HIDAPI=0")
     endif()
 endif()
+
+# Optional Visual Remix presentation adapter (off by default).
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/VbVisualRemix.cmake")
