@@ -4,12 +4,11 @@ import json
 import os
 from pathlib import Path
 import platform
-import shutil
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
-from recomp_toolchain import cmake_compilers, prepend_path
+from recomp_toolchain import cmake_compilers, executable, prepend_path
 
 ENGINE = Path(__file__).resolve().parents[1]
 
@@ -44,7 +43,11 @@ def main():
         cache = Path(environment.get('XDG_CACHE_HOME',
                      environment.get('LOCALAPPDATA', str(Path.home() / '.cache'))))
         environment['CCACHE_DIR'] = str(cache / 'vbrecomp' / 'ccache')
-    configure = [shutil.which('cmake') or 'cmake', '-S', str(root), '-B', str(build), '-G', 'Ninja',
+    toolchain = None
+    if platform.system() == 'Windows':
+        toolchain = (args.toolchain or Path('C:/msys64/mingw64/bin')).resolve(strict=True)
+        environment = prepend_path(environment, toolchain)
+    configure = [str(executable('cmake', bin_dir=toolchain, env=environment)), '-S', str(root), '-B', str(build), '-G', 'Ninja',
                  '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF',
                  '-DVBRECOMP_ROOT=' + str(ENGINE), '-DRECOMP_UI_ROOT=' + str(ui),
                  '-DCMAKE_PROJECT_INCLUDE=' + str(ENGINE / 'cmake/VbBuildProfile.cmake'),
@@ -61,11 +64,8 @@ def main():
         configure.append('-D' + data['ui_option'] + '=' + ('OFF' if args.no_ui else 'ON'))
     if data.get('rom_option'):
         configure.append('-D' + data['rom_option'] + '=' + str(rom))
-    if platform.system() == 'Windows':
-        toolchain = (args.toolchain or Path('C:/msys64/mingw64/bin')).resolve(strict=True)
-        environment = prepend_path(environment, toolchain)
-        configure[0] = str(toolchain / 'cmake.exe')
-        configure += cmake_compilers(bin_dir=toolchain, cc='gcc.exe', cxx='g++.exe', ninja='ninja.exe')
+    if toolchain:
+        configure += cmake_compilers(bin_dir=toolchain, build=build, cc='gcc.exe', cxx='g++.exe', ninja='ninja.exe')
     elif args.arch:
         if platform.system() != 'Darwin':
             p.error('--arch is a macOS option')

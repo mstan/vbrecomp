@@ -5,14 +5,13 @@ import os
 import sys
 from pathlib import Path
 import platform
-import plistlib
 import shlex
 import shutil
 import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
-from linux.appimage import embedded_runtime, fetch, pack_command
-from macos.package_app import bundle_info, bundle_libraries, sign_app
+from linux.appimage import embedded_runtime, fetch, pack_appdir
+from macos.package_app import write_bundle_info, bundle_libraries, sign_app
 from dependency_notices import appimage_runtime_notices
 
 
@@ -91,9 +90,8 @@ def make_appimage(payload, appdir, output, data, cache, icon):
     notices = appimage_runtime_notices(tool, runtime, binaries / 'licenses/appimage-runtime',
                                       cache, APPIMAGE_TOOL_VERSION)
     environment = dict(os.environ, ARCH=arch, APPIMAGE_EXTRACT_AND_RUN='1')
-    command = pack_command(tool, runtime, appdir, output, no_appstream=True, extract_flag=False)
-    subprocess.run(command, env=environment, cwd=cache, check=True)
-    output.chmod(0o755)
+    pack_appdir(tool, runtime, appdir, output, no_appstream=True, extract_flag=False,
+                env=environment, cwd=cache, replace=True)
     return {'appimagetool': APPIMAGE_TOOL_VERSION, 'tool_sha256': file_sha(tool),
             'runtime_sha256': file_sha(runtime), **notices}
 
@@ -108,9 +106,8 @@ def make_macos_app(payload, application, data, version):
     launcher = binaries / 'Play'
     launcher.write_text(profile_launcher(data['executable'], data['id'], macos=True), encoding='utf-8')
     launcher.chmod(0o755)
-    metadata = bundle_info(data['title'], 'org.retroportingtoolkit.vbrecomp.' + data['id'], 'Play', version)
-    with (contents / 'Info.plist').open('wb') as stream:
-        plistlib.dump(metadata, stream)
+    write_bundle_info(application, data['title'], 'org.retroportingtoolkit.vbrecomp.' + data['id'],
+                      'Play', version)
     sign_app(application, [*sorted(frameworks.iterdir()), binaries / data['executable']])
 
 
