@@ -1,6 +1,5 @@
 """One original-cartridge build command for every Virtual Boy title and host."""
 import argparse
-import json
 import os
 from pathlib import Path
 import platform
@@ -8,6 +7,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_project import checkout, project_data
 from recomp_build import build_command, build_environment, configuration, configure_command
 from recomp_toolchain import cmake_compilers, executable, prepend_path
 
@@ -36,8 +36,8 @@ def main():
     root = args.game_root.resolve(strict=True)
     rom = args.rom.resolve(strict=True)
     build = (args.build or root / ('build-' + args.profile)).resolve()
-    ui = (args.ui or root / 'recomp-ui').resolve()
-    data = json.loads((root / 'game-build.json').read_text(encoding='utf-8'))
+    ui = checkout(root, 'recomp-ui', args.ui)
+    data = project_data(root, 'game-build.json')
     build.mkdir(parents=True, exist_ok=True)
     environment = build_environment(args.jobs)
     if 'CCACHE_DIR' not in environment:

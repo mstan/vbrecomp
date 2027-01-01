@@ -3,7 +3,6 @@
 This stages a local archive only. Publication is a separate owner action.
 """
 import argparse
-import json
 import os
 from pathlib import Path
 import platform
@@ -12,6 +11,9 @@ import shutil
 import subprocess
 import sys
 import tomllib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_project import checkout, project_data
 
 from release_common import (archive_stage, dependency_notices, staging,
                             git, validate_cache, validate_sources,
@@ -62,7 +64,7 @@ def main():
     args = p.parse_args()
     root = args.game_root.resolve(strict=True)
     build = (args.build or root / 'build-release').resolve()
-    ui = (args.ui or root / 'recomp-ui').resolve()
+    ui = checkout(root, 'recomp-ui', args.ui)
     if not args.skip_build:
         if not args.rom:
             p.error('Supply the original cartridge with --rom')
@@ -90,7 +92,7 @@ def main():
         git(tree, 'fetch', '--no-tags', 'origin', branch)
         if subprocess.run(['git', '-C', str(tree), 'merge-base', '--is-ancestor', 'HEAD', 'FETCH_HEAD']).returncode:
             raise SystemExit('Release source is not on its remote default branch: ' + tree.name)
-    data = json.loads((root / 'game-build.json').read_text(encoding='utf-8'))
+    data = project_data(root, 'game-build.json')
     executable = data.get('executable', root.name) + ('.exe' if os.name == 'nt' else '')
     data = dict(data, executable=executable)
     runtime = build / 'vbrecomp/runtime'

@@ -9,9 +9,13 @@ the engine default lineage; later unrelated commits do not require a new pin.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 import re
 import subprocess
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_project import project_data
 
 ENGINE = Path(__file__).resolve().parents[1]
 # M3 consolidation/HLE changes, including title-neutral shared utilities.
@@ -40,7 +44,7 @@ def pin(root, name):
 
 def check(root, args):
     files = git(root, 'ls-files').splitlines()
-    data = json.loads((root / 'game-build.json').read_text(encoding='utf-8'))
+    data = project_data(root, 'game-build.json')
     cmake = (root / 'CMakeLists.txt').read_text(encoding='utf-8-sig')
     engine_pin, ui_pin = pin(root, 'vbrecomp'), pin(root, 'recomp-ui')
     ui = args.ui or root / 'recomp-ui'
