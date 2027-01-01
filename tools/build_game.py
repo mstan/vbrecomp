@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_build import build_command, build_environment, configuration, configure_command
 from recomp_toolchain import cmake_compilers, executable, prepend_path
 
 ENGINE = Path(__file__).resolve().parents[1]
@@ -24,7 +25,7 @@ def main():
     p.add_argument('--execution', choices=['hle', 'lle', 'qa-stop'], default='hle')
     p.add_argument('--development', action='store_true')
     p.add_argument('--no-ui', action='store_true')
-    p.add_argument('--jobs', type=int, default=3)
+    p.add_argument('--jobs', type=int, default=os.getenv('CMAKE_BUILD_PARALLEL_LEVEL') or 3)
     p.add_argument('--toolchain', type=Path)
     p.add_argument('--arch', choices=['arm64', 'x86_64', 'universal'])
     args = p.parse_args()
@@ -38,7 +39,7 @@ def main():
     ui = (args.ui or root / 'recomp-ui').resolve()
     data = json.loads((root / 'game-build.json').read_text(encoding='utf-8'))
     build.mkdir(parents=True, exist_ok=True)
-    environment = os.environ.copy()
+    environment = build_environment(args.jobs)
     if 'CCACHE_DIR' not in environment:
         cache = Path(environment.get('XDG_CACHE_HOME',
                      environment.get('LOCALAPPDATA', str(Path.home() / '.cache'))))
@@ -47,8 +48,8 @@ def main():
     if platform.system() == 'Windows':
         toolchain = (args.toolchain or Path('C:/msys64/mingw64/bin')).resolve(strict=True)
         environment = prepend_path(environment, toolchain)
-    configure = [str(executable('cmake', bin_dir=toolchain, env=environment)), '-S', str(root), '-B', str(build), '-G', 'Ninja',
-                 '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF',
+    cmake = executable('cmake', bin_dir=toolchain, env=environment)
+    configure = ['-DBUILD_TESTING=OFF',
                  '-DVBRECOMP_ROOT=' + str(ENGINE), '-DRECOMP_UI_ROOT=' + str(ui),
                  '-DCMAKE_PROJECT_INCLUDE=' + str(ENGINE / 'cmake/VbBuildProfile.cmake'),
                  '-DVBRECOMP_ROM=' + str(rom),
@@ -73,12 +74,11 @@ def main():
                          ('x86_64;arm64' if args.arch == 'universal' else args.arch))
     subprocess.run([sys.executable, str(ENGINE / 'tools/prepare_game.py'), '--game-root', str(root),
                     '--rom', str(rom), '--out', str(build / 'generated')], env=environment, check=True)
-    subprocess.run(configure, env=environment, check=True)
-    subprocess.run([configure[0], '--build', str(build), '--parallel', str(args.jobs)],
-                   env=environment, check=True)
+    subprocess.run(configure_command(cmake, root, build, configure, config=configuration(args.profile),
+                                     env=environment), env=environment, check=True)
+    subprocess.run(build_command(cmake, build, jobs=args.jobs), env=environment, check=True)
     for target in data.get('extra_targets', []):
-        subprocess.run([configure[0], '--build', str(build), '--target', target,
-                        '--parallel', str(args.jobs)], env=environment, check=True)
+        subprocess.run(build_command(cmake, build, target, jobs=args.jobs), env=environment, check=True)
     if platform.system() == 'Windows':
         from release_common import copy_dll_closure
         runtime = build / 'vbrecomp/runtime'
