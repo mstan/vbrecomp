@@ -1,6 +1,5 @@
 """Shared release mechanics, dependency notices and archive integrity."""
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 import sys
@@ -12,12 +11,8 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
-from recomp_archive import write_entries
+from recomp_archive import payload, sha256 as sha, write_entries
 from recomp_windows import stage_import_closure
-
-
-def sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def git(path, *command, executable='git'):
@@ -173,7 +168,8 @@ def archive_stage(stage, archive, forbidden=('.vb', '.vboy', '.cfg', '.sav', '.s
         entry.compress_type = zipfile.ZIP_DEFLATED
         return entry
 
-    write_entries(archive, entries, exclusive=False, info_factory=metadata,
-                  hashes={row['path']: row['sha256'] for row in inventory})
+    data = payload(entries, hashes={row['path']: row['sha256'] for row in inventory},
+                   notices=[name for name in entries if name.startswith('licenses/')])
+    write_entries(archive, data, exclusive=False, info_factory=metadata)
     archive.with_suffix('.contents.json').write_text(json.dumps(inventory, indent=2) + '\n')
     return inventory
