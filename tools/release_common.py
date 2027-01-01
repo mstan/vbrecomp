@@ -13,6 +13,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
 from recomp_archive import write_entries
+from recomp_windows import stage_import_closure
 
 
 def sha(path):
@@ -73,28 +74,9 @@ def staging(output, prefix):
 
 def copy_dll_closure(exe, stage, toolchain, extra_roots=()):
     exe, stage, toolchain = map(Path, (exe, stage, toolchain))
-    queue, copied = [exe], set()
-    while queue:
-        binary = queue.pop()
-        imports = subprocess.check_output([str(toolchain / 'objdump.exe'), '-p', str(binary)], text=True)
-        for name in re.findall(r'DLL Name:\s*(\S+)', imports):
-            key = name.lower()
-            if key in copied:
-                continue
-            # An import is a basename, never a path supplied to the packager.
-            if Path(name).name != name or '/' in name or '\\' in name:
-                raise SystemExit(f'Invalid dependency name: {name}')
-            candidate = next((Path(folder) / name for folder in (exe.parent, *extra_roots, toolchain)
-                              if (Path(folder) / name).is_file()), None)
-            if candidate:
-                copied.add(key)
-                destination = stage / name
-                if candidate.resolve() != destination.resolve() and (
-                        not destination.is_file() or sha(candidate) != sha(destination)):
-                    shutil.copy2(candidate, destination)
-                queue.append(candidate)
-            elif not (Path(os.environ.get('SystemRoot', 'C:/Windows')) / 'System32' / name).is_file() and not key.startswith(('api-ms-', 'ext-ms-')):
-                raise SystemExit(f'Unresolved dependency: {name}')
+    stage_import_closure([exe], stage, toolchain / 'objdump.exe',
+                         [exe.parent, *extra_roots, toolchain],
+                         system32=Path(os.environ.get('SystemRoot', 'C:/Windows')) / 'System32')
     return {path.name: sha(path) for path in sorted(stage.glob('*.dll'))}
 
 
