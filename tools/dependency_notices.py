@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import urllib.request
 
 
@@ -45,6 +46,13 @@ def _fetch(url, cache, expected=None, git_blob=None):
     """Small official source documents only; no tool or source archives."""
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / hashlib.sha256(url.encode()).hexdigest()
+    request = urllib.request.Request(url, headers={'User-Agent': 'release-notice-fetcher'})
+    if expected is not None and git_blob is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'external/shared-cores/recomp-platform-core'))
+        from recomp_toolchain import fetch_pinned
+        return fetch_pinned(request, expected, target, max_bytes=2 * 1024 * 1024).read_bytes()
+
+    # Repository metadata and Git blob identities use a different verification scheme.
     def valid(data):
         return ((expected is None or _sha(data) == expected) and
                 (git_blob is None or hashlib.sha1(
@@ -53,7 +61,6 @@ def _fetch(url, cache, expected=None, git_blob=None):
         data = target.read_bytes()
         if valid(data):
             return data
-    request = urllib.request.Request(url, headers={'User-Agent': 'release-notice-fetcher'})
     with urllib.request.urlopen(request) as response:
         data = response.read(2 * 1024 * 1024 + 1)
     if len(data) > 2 * 1024 * 1024:
