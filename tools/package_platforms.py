@@ -2,13 +2,17 @@
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import platform
 import plistlib
 import shlex
 import shutil
 import subprocess
-import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from linux.appimage import fetch
+from macos.package_app import sign_app
 from dependency_notices import appimage_runtime_notices
 
 
@@ -32,20 +36,9 @@ def appimage_tool(cache):
     if arch not in APPIMAGE_TOOLS:
         raise SystemExit('No AppImage build tool declared for ' + arch)
     cache = Path(cache) / ('appimagetool-' + APPIMAGE_TOOL_VERSION + '-' + arch)
-    cache.mkdir(parents=True, exist_ok=True)
-    tool = cache / 'appimagetool.AppImage'
-    expected = APPIMAGE_TOOLS[arch]
-    if not tool.is_file() or file_sha(tool) != expected:
-        url = ('https://github.com/AppImage/appimagetool/releases/download/' +
-               APPIMAGE_TOOL_VERSION + '/appimagetool-' + arch + '.AppImage')
-        temporary = cache / 'download.part'
-        with urllib.request.urlopen(url) as source, temporary.open('wb') as target:
-            shutil.copyfileobj(source, target)
-        if file_sha(temporary) != expected:
-            temporary.unlink()
-            raise SystemExit('AppImage build-tool checksum mismatch')
-        temporary.replace(tool)
-    tool.chmod(0o755)
+    url = ('https://github.com/AppImage/appimagetool/releases/download/' +
+           APPIMAGE_TOOL_VERSION + '/appimagetool-' + arch + '.AppImage')
+    tool = fetch(cache, ('appimagetool.AppImage', url, APPIMAGE_TOOLS[arch]))
     # Reuse the tool's pinned type-2 runtime rather than letting appimagetool
     # download a different runtime at each build. --appimage-offset needs no FUSE.
     offset = int(subprocess.check_output([str(tool), '--appimage-offset'], text=True).strip())
@@ -128,10 +121,7 @@ def make_macos_app(payload, application, data, version):
                 'CFBundleVersion': version, 'NSHighResolutionCapable': True}
     with (contents / 'Info.plist').open('wb') as stream:
         plistlib.dump(metadata, stream)
-    for library in sorted(frameworks.iterdir()):
-        subprocess.run(['codesign', '--force', '--sign', '-', str(library)], check=True)
-    subprocess.run(['codesign', '--force', '--sign', '-', str(binaries / data['executable'])], check=True)
-    subprocess.run(['codesign', '--force', '--deep', '--sign', '-', str(application)], check=True)
+    sign_app(application, [*sorted(frameworks.iterdir()), binaries / data['executable']])
 
 
 def record_payload(payload, output, extra=None):
