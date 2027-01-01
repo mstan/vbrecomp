@@ -7,6 +7,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_project import project_data
+
 ENGINE = Path(__file__).resolve().parents[1]
 
 
@@ -53,7 +56,7 @@ def prepare_inputs(game_root, rom, output, data):
 
 
 def prepare(game_root, rom, output):
-    data = json.loads((game_root / 'game-build.json').read_text(encoding='utf-8'))
+    data = project_data(game_root, 'game-build.json')
     module = data['module']
     if not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', module):
         raise ValueError('Invalid cartridge module name')
