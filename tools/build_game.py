@@ -8,6 +8,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_toolchain import cmake_compilers, prepend_path
+
 ENGINE = Path(__file__).resolve().parents[1]
 
 
@@ -60,11 +63,9 @@ def main():
         configure.append('-D' + data['rom_option'] + '=' + str(rom))
     if platform.system() == 'Windows':
         toolchain = (args.toolchain or Path('C:/msys64/mingw64/bin')).resolve(strict=True)
-        environment['PATH'] = str(toolchain) + os.pathsep + environment['PATH']
+        environment = prepend_path(environment, toolchain)
         configure[0] = str(toolchain / 'cmake.exe')
-        configure += ['-DCMAKE_C_COMPILER=' + str(toolchain / 'gcc.exe'),
-                      '-DCMAKE_CXX_COMPILER=' + str(toolchain / 'g++.exe'),
-                      '-DCMAKE_MAKE_PROGRAM=' + str(toolchain / 'ninja.exe')]
+        configure += cmake_compilers(bin_dir=toolchain, cc='gcc.exe', cxx='g++.exe', ninja='ninja.exe')
     elif args.arch:
         if platform.system() != 'Darwin':
             p.error('--arch is a macOS option')

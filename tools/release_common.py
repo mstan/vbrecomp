@@ -3,12 +3,16 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_archive import write_entries
 
 
 def sha(path):
@@ -168,27 +172,26 @@ def dependency_notices(framework, stage, executable='git', ui=None):
 def archive_stage(stage, archive, forbidden=('.vb', '.vboy', '.cfg', '.sav', '.src')):
     stage, archive = Path(stage).resolve(), Path(archive).resolve()
     inventory = []
-    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as output:
-        for source in sorted(stage.rglob('*')):
-            if source.is_symlink():
-                raise SystemExit(f'Unexpected release symlink: {source}')
-            if not source.is_file():
-                continue
-            if source.suffix.lower() in forbidden:
-                raise SystemExit(f'Unexpected private/profile data in release: {source.name}')
-            name = source.relative_to(stage).as_posix()
-            entry = zipfile.ZipInfo(name, (2026, 9, 12, 0, 0, 0))
-            entry.create_system = 3
-            entry.external_attr = source.stat().st_mode << 16
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            output.writestr(entry, source.read_bytes())
-            inventory.append({'path': name, 'bytes': source.stat().st_size, 'sha256': sha(source)})
-    # Reopen and verify the final archive, not only the staging tree.
-    with zipfile.ZipFile(archive) as check:
-        if check.namelist() != [row['path'] for row in inventory] or check.testzip():
-            raise SystemExit('Release archive inventory/integrity mismatch')
-        for row in inventory:
-            if hashlib.sha256(check.read(row['path'])).hexdigest() != row['sha256']:
-                raise SystemExit(f'Release archive hash mismatch: {row["path"]}')
+    entries = {}
+    for source in sorted(stage.rglob('*')):
+        if source.is_symlink():
+            raise SystemExit(f'Unexpected release symlink: {source}')
+        if not source.is_file():
+            continue
+        if source.suffix.lower() in forbidden:
+            raise SystemExit(f'Unexpected private/profile data in release: {source.name}')
+        name = source.relative_to(stage).as_posix()
+        entries[name] = source
+        inventory.append({'path': name, 'bytes': source.stat().st_size, 'sha256': sha(source)})
+
+    def metadata(name, source):
+        entry = zipfile.ZipInfo(name, (2026, 9, 12, 0, 0, 0))
+        entry.create_system = 3
+        entry.external_attr = source.stat().st_mode << 16
+        entry.compress_type = zipfile.ZIP_DEFLATED
+        return entry
+
+    write_entries(archive, entries, exclusive=False, info_factory=metadata,
+                  hashes={row['path']: row['sha256'] for row in inventory})
     archive.with_suffix('.contents.json').write_text(json.dumps(inventory, indent=2) + '\n')
     return inventory
