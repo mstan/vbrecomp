@@ -60,8 +60,9 @@ The local packaging entry is `tools/package_game.py --game-root <title>
 release version. It builds the optimized release
 setting. `--skip-build` still rejects a quick, diagnostic or LLE tree.
 Packaging does not publish. Published packages require committed default
-sources and the normal source/archive review. Linux packages need the host
-graphics/audio system libraries. Linux uses a single-file AppImage and writable
-per-user configuration, mods and saves. Windows uses a ZIP. macOS packaging
+sources and the normal source/archive review. Linux uses a single-file AppImage
+and writable per-user configuration, mods and saves. It holds every library the
+game loads that an Ubuntu 22.04 desktop may lack. Build it on Ubuntu 22.04, or
+the package check refuses it. Windows uses a ZIP. macOS packaging
 creates an `.app` ZIP and additionally needs `dylibbundler` and `codesign`.
 The macOS source path requires validation on a Mac before shipping an asset.

@@ -61,6 +61,9 @@ def main():
                  '-DVBRECOMP_UI=' + ('OFF' if args.no_ui else 'ON'),
                  '-DPython3_EXECUTABLE=' + sys.executable,
                  '-DBEETLE_VB_ROOT=' + str(build / 'oracle-not-requested')]
+    if platform.system() == 'Linux':
+        # libGL.so.1, which every desktop has, instead of libOpenGL.so.0.
+        configure.append('-DOpenGL_GL_PREFERENCE=LEGACY')
     if data.get('ui_option'):
         configure.append('-D' + data['ui_option'] + '=' + ('OFF' if args.no_ui else 'ON'))
     if data.get('rom_option'):

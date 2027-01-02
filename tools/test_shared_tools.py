@@ -10,6 +10,7 @@ from unittest.mock import patch
 import zipfile
 
 from debug_client import DebugClient
+from package_platforms import packaged_libraries
 from release_common import archive_stage, copy_dll_closure, dependency_notices, staging, validate_cache, verify_members
 from test_session import SessionTimeout, TestSession
 
@@ -84,6 +85,19 @@ class SharedToolsTests(unittest.TestCase):
                 self.assertEqual(set(copy_dll_closure(exe,stage,toolchain)),{'first.dll','second.dll'})
             with patch('release_common.subprocess.check_output',return_value='DLL Name: absent.dll'):
                 with self.assertRaises(SystemExit):copy_dll_closure(exe,stage,toolchain)
+
+    def test_appimage_brings_every_library_the_system_lacks(self):
+        needs={'game':['libSDL2-2.0.so.0','libGL.so.1','libstdc++.so.6','libc.so.6'],
+               '/opt/libSDL2-2.0.so.0':['libsamplerate.so.0','libXext.so.6','libc.so.6'],
+               '/usr/libsamplerate.so.0':['libc.so.6'],'/usr/libXext.so.6':['libX11.so.6'],
+               '/usr/libGL.so.1':['libXau.so.6']}
+        linked='\tlinux-vdso.so.1 (0x1)\n\tlibSDL2-2.0.so.0 => /opt/libSDL2-2.0.so.0 (0x2)\n'+''.join(
+            f'\t{name} => /usr/{name} (0x3)\n' for name in ('libsamplerate.so.0','libXext.so.6','libGL.so.1',
+            'libX11.so.6','libXau.so.6','libstdc++.so.6','libc.so.6'))
+        with patch('package_platforms.needed_libraries',side_effect=needs.__getitem__):
+            self.assertEqual(packaged_libraries('game',linked),{'libSDL2-2.0.so.0':'/opt/libSDL2-2.0.so.0',
+                'libsamplerate.so.0':'/usr/libsamplerate.so.0','libXext.so.6':'/usr/libXext.so.6'})
+            with self.assertRaises(SystemExit):packaged_libraries('game',linked+'\tlibthai.so.0 => not found\n')
 
     def test_session_logs_close_and_occupied_port(self):
         with tempfile.TemporaryDirectory() as d:
