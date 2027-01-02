@@ -5,12 +5,14 @@ libraries from Alpine without exact versions. The immutable notice references
 below pin license TEXTS; they do not assert those distro library build versions.
 """
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import urllib.request
 
 
@@ -34,7 +36,10 @@ NOTICE_PINS = {
     'appimagetool': ('AppImage/appimagetool', '8c8c91f762b412a19f4e8d2c4b35afb98f2d7c81', [
         ('LICENSE', 'd726eb47bb96b7e7f8971a1431575ab4fd8780b5d2efde3552c70ef71469015f')]),
 }
-MUSL_REVISION = '0784374d561435f7c787a555aeab8ede699ed298'
+# The project's own release; its web view of the repository refuses build tools (HTTP 401).
+# Checked 2027-01-01: its COPYRIGHT has the bytes of commit 0784374d5614, pinned here before.
+MUSL_RELEASE = '1.2.5'
+MUSL_RELEASE_SHA256 = 'a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4'
 MUSL_SHA256 = 'f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af'
 
 
@@ -43,7 +48,7 @@ def _sha(data):
 
 
 def _fetch(url, cache, expected=None, git_blob=None):
-    """Small official source documents only; no tool or source archives."""
+    """Small official source documents, or the release archive that holds one."""
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / hashlib.sha256(url.encode()).hexdigest()
     request = urllib.request.Request(url, headers={'User-Agent': 'release-notice-fetcher'})
@@ -183,9 +188,12 @@ def appimage_runtime_notices(tool, runtime, destination, cache, tool_version):
             notice = _source_notice_comments(data) if name.endswith('.h') else data
             write(component, 'XXHASH-NOTICES.txt' if name.endswith('.h') else name,
                   notice, url, revision, _sha(data), basis)
-    musl_url = 'https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?id=' + MUSL_REVISION
-    musl = _fetch(musl_url, cache, MUSL_SHA256)
-    write('musl', 'COPYRIGHT', musl, musl_url, MUSL_REVISION, _sha(musl),
+    musl_url = 'https://musl.libc.org/releases/musl-' + MUSL_RELEASE + '.tar.gz'
+    with tarfile.open(fileobj=io.BytesIO(_fetch(musl_url, cache, MUSL_RELEASE_SHA256))) as archive:
+        musl = archive.extractfile('musl-' + MUSL_RELEASE + '/COPYRIGHT').read()
+    if _sha(musl) != MUSL_SHA256:
+        raise SystemExit('Notice source checksum mismatch: ' + musl_url)
+    write('musl', 'COPYRIGHT', musl, musl_url, MUSL_RELEASE, _sha(musl),
           'Immutable upstream license-text reference; unversioned Alpine recipe does not identify compiled library version')
     metadata = {'runtime_reported_revision': advertised, 'runtime_source_revision': commit,
                 'runtime_input_sha256': _sha(Path(runtime).read_bytes()),

@@ -5,11 +5,13 @@ import os
 import sys
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+import recomp_closure
 from linux.appimage import embedded_runtime, fetch, pack_appdir
 from macos.package_app import write_bundle_info, bundle_libraries, sign_app
 from dependency_notices import appimage_runtime_notices
@@ -64,19 +66,41 @@ def profile_launcher(executable, game_id, macos=False):
             ' --save "$profile/progress.sav" --state-file "$profile/quick.state" "$@"\n')
 
 
+def needed_libraries(path):
+    """The libraries that one program or library names itself."""
+    with Path(path).open('rb') as stream:
+        return recomp_closure.read_program(stream, str(path)).needed
+
+
+def packaged_libraries(program, linked):
+    """What program loads, by name, without what every supported system has.
+
+    linked is its ldd output. A system library finds its own libraries on the
+    system. libstdc++ and libgcc are system libraries too: an older copy in the
+    package stops the graphics driver of a newer system from loading.
+    """
+    if 'not found' in linked:
+        raise SystemExit('Missing Linux runtime dependency:\n' + linked)
+    found = dict(re.findall(r'^\s*(\S+) => (/\S+)', linked, re.MULTILINE))
+    packaged, pending = {}, [program]
+    while pending:
+        for name in needed_libraries(pending.pop()):
+            if name in found and name not in packaged and name not in recomp_closure.LINUX['system']:
+                packaged[name] = found[name]
+                pending.append(found[name])
+    return packaged
+
+
 def make_appimage(payload, appdir, output, data, cache, icon):
     appdir.mkdir(parents=True)
     binaries = appdir / 'usr/bin'
     libraries = appdir / 'usr/lib'
     shutil.copytree(payload, binaries)
     libraries.mkdir(parents=True)
-    linked = subprocess.check_output(['ldd', str(binaries / data['executable'])], text=True)
-    if 'not found' in linked:
-        raise SystemExit('Missing Linux runtime dependency:\n' + linked)
-    import re
-    for name, source in re.findall(r'^\s*(\S+) => (/\S+)', linked, re.MULTILINE):
-        if name.startswith(('libSDL2', 'libstdc++', 'libgcc_s')):
-            shutil.copy2(source, libraries / name)
+    program = binaries / data['executable']
+    linked = subprocess.check_output(['ldd', str(program)], text=True)
+    for name, source in packaged_libraries(program, linked).items():
+        shutil.copy2(source, libraries / name)
     launcher = appdir / 'AppRun'
     launcher.write_text(profile_launcher(data['executable'], data['id']), encoding='utf-8')
     launcher.chmod(0o755)
